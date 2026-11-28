@@ -1,22 +1,55 @@
 #!/bin/sh
-# The sandbox VM's state disk (design 10). The VM's driver attaches it as the second disk
-# (/dev/vdb); everything that must outlive the system disk lives on it: the sessions, workspace
-# copies, agent homes and history, the broker store, and the logs (/var/lib/sandbox); sandboxd's
-# journal and CA (/var/lib/sandboxd); and the agent images and build cache (/var/lib/containerd,
+# The sandbox VM's state disk (design 10). The VM's driver attaches it as a disk of its own;
+# everything that must outlive the system disk lives on it: the sessions, workspace copies, agent
+# homes and history, the broker store, and the logs (/var/lib/sandbox); sandboxd's journal and CA
+# (/var/lib/sandboxd); and the agent images and build cache (/var/lib/containerd,
 # /var/lib/buildkit). `sandbox upgrade` swaps the system disk and keeps this one. On its first use
 # it is formatted, and whatever the image had in those directories is copied onto it.
+#
+# The disk is found by what it is, not by its device name, which differs between hypervisors
+# (virtio's /dev/vdb under vfkit and qemu, SCSI's /dev/sdb under Hyper-V): the disk labelled
+# sandbox-state, or, on first boot, the one blank whole disk of at least 1 GiB that does not hold
+# the root file system (the seed disk is a small FAT disk). With none, the state stays on the
+# system disk (a driver without a state disk); with more than one blank disk, nothing is chosen.
 set -eu
-dev=/dev/vdb
 state=/var/lib/sandbox-state
-# never the root disk
+min=1073741824
+# the disks may still be appearing this early in boot
+udevadm settle --timeout=30 || true
 root=$(findmnt -n -o SOURCE /)
-case "$root" in "$dev"|"$dev"[0-9]*) echo "state-disk: $dev holds the root file system" >&2; exit 1 ;; esac
-if ! blkid -p -o value -s TYPE "$dev" >/dev/null 2>&1; then
+rootdisk=$(lsblk -n -o PKNAME "$root" 2>/dev/null | head -n 1)
+[ -n "$rootdisk" ] || rootdisk=$(basename "$root")
+
+dev=$(blkid -o device -t LABEL=sandbox-state 2>/dev/null | head -n 1 || true)
+if [ -z "$dev" ]; then
+	blank=""
+	for d in $(lsblk -d -n -b -o NAME,TYPE,SIZE | awk -v min="$min" '$2 == "disk" && $3 >= min { print $1 }'); do
+		[ "$d" != "$rootdisk" ] || continue
+		# no partitions, and no file system or partition table signature (blkid -p exits 2)
+		[ "$(lsblk -n -o NAME "/dev/$d" | wc -l)" -eq 1 ] || continue
+		rc=0
+		blkid -p "/dev/$d" >/dev/null 2>&1 || rc=$?
+		[ "$rc" -eq 2 ] || continue
+		blank="$blank /dev/$d"
+	done
+	set -- $blank
+	if [ $# -eq 0 ]; then
+		echo "state-disk: no state disk; the state stays on the system disk"
+		exit 0
+	fi
+	if [ $# -gt 1 ]; then
+		echo "state-disk: more than one blank disk ($*); not choosing one" >&2
+		exit 1
+	fi
+	dev=$1
+	echo "state-disk: formatting $dev as the state disk"
 	mkfs.ext4 -q -L sandbox-state -m 1 "$dev"
-elif [ "$(blkid -p -o value -s LABEL "$dev" 2>/dev/null)" != sandbox-state ]; then
-	echo "state-disk: $dev is not the sandbox state disk (no sandbox-state label); not using it" >&2
-	exit 1
 fi
+# never the root disk
+case "$dev" in "/dev/$rootdisk"|"/dev/$rootdisk"[0-9]*|"/dev/${rootdisk}p"[0-9]*)
+	echo "state-disk: $dev is on the root disk" >&2
+	exit 1 ;;
+esac
 mkdir -p "$state"
 mountpoint -q "$state" || mount -o noatime,nodev,nosuid "$dev" "$state"
 chmod 0711 "$state"

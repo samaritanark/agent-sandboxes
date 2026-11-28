@@ -3,4 +3,8 @@ Description=Apply the sandbox first-boot seed (SSH keys, CAs) and start sshd
 
 [Service]
 Type=oneshot
+# Stays active once applied: sandbox-seed.path (PathExists=, which seed.env keeps true) would
+# otherwise start it again each time it finished, until systemd's start limit failed both units
+# and left the VM "degraded".
+RemainAfterExit=yes
 ExecStart=/usr/lib/sandbox/seed.sh
