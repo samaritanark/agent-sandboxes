@@ -38,6 +38,7 @@ func selfSigned() string {
 // the host seals them, and names that resolve as given.
 func kubeEnv(t *testing.T, ks []KubeCluster, resolve map[string]string) (Env, *fakeSessions, map[string][]byte) {
 	e, fs, home := launchEnv(t)
+	stubScanner(t, home)
 	repo := filepath.Join(home, "app")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatal(string(out))
@@ -284,6 +285,7 @@ func TestLaunchHostEndpoints(t *testing.T) {
 // `sandbox vet --repo` on the host, and stops (vetting required).
 func TestLaunchInlineAttest(t *testing.T) {
 	e, fs, home := launchEnv(t)
+	stubScanner(t, home)
 	repo := filepath.Join(home, "app")
 	for _, args := range [][]string{{"init", "-q", repo}, {"-C", repo, "-c", "user.name=t", "-c", "user.email=t@e", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "a"}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
@@ -306,4 +308,19 @@ func TestLaunchInlineAttest(t *testing.T) {
 	if rc == 0 || len(fs.started) != 0 || !strings.Contains(errb.String(), "To attest it, run on your machine:\n      sandbox vet --repo "+repo) {
 		t.Errorf("%d %d\n%s", rc, len(fs.started), errb.String())
 	}
+}
+
+// stubScanner puts the stub scanner, which finds nothing, first on PATH: a run with a repository
+// scans it, and the tests must not depend on whatever betterleaks the machine has (CI's has none).
+func stubScanner(t *testing.T, home string) {
+	t.Helper()
+	stub, _ := filepath.Abs("../gate/testdata/scan/stub")
+	scen := t.TempDir()
+	for _, f := range []string{"ws.json", "gc.json"} {
+		os.WriteFile(filepath.Join(scen, f), []byte("[]"), 0o644)
+	}
+	t.Setenv("PATH", stub+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("STUB_SCEN", scen)
+	t.Setenv("STUB_LOG", filepath.Join(scen, "log"))
+	t.Setenv("STUB_ROOT", home)
 }
