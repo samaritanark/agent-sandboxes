@@ -187,6 +187,7 @@ func (a *app) adminWarning(path string, viewArgs []string) {
 		fmt.Fprintf(a.env.Stderr, "WARN: kubeconfig '%s' can do anything in its cluster (cluster-admin or equivalent). Tier 3\n", path)
 		fmt.Fprintln(a.env.Stderr, "WARN:   identities must be least-privilege; the sandbox's API deny-list is defense in depth, not a")
 		fmt.Fprintln(a.env.Stderr, "WARN:   substitute (docs/how-to/tier3-infra-credentials.md).")
+		a.warned++
 	} else if err != nil && strings.TrimSpace(string(out)) != "no" {
 		fmt.Fprintf(a.env.Stdout, "    (could not check what kubeconfig '%s' may do: the cluster did not answer)\n", path)
 	}

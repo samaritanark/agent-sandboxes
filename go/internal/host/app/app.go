@@ -153,8 +153,9 @@ func Run(ctx context.Context, args []string, env Env) (rc int) {
 }
 
 type app struct {
-	env Env
-	ctx context.Context
+	env    Env
+	ctx    context.Context
+	warned int // warnings this command printed, which a launch counts in its pause (HostWarningsEnv)
 }
 
 func (a *app) die(f string, v ...interface{}) {
@@ -218,6 +219,7 @@ func (a *app) pushState(ep driver.SSHEndpoint) []byte {
 	}
 	for _, w := range warnings {
 		fmt.Fprintf(a.env.Stderr, "WARNING: %s\n", w)
+		a.warned++
 	}
 	var errb strings.Builder
 	argv := []string{VMCommand, ReceiveOperatorState}
@@ -254,6 +256,9 @@ func (a *app) proxy(args []string) int {
 		}
 		if prep.kube != "" {
 			extra = append(extra, prep.kube)
+		}
+		if a.warned > 0 {
+			extra = append(extra, fmt.Sprintf("%s=%d", HostWarningsEnv, a.warned))
 		}
 		if len(prep.endpoints) > 0 || len(prep.pump) > 0 {
 			id := a.newSessionID()

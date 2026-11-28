@@ -130,6 +130,12 @@ this page says otherwise.
   from a directory the agent can read. A profile's `secrets:` are brokered,
   readable, or withheld according to each secret's binding, and `run` prints
   which. `--dry-run` prints the session spec (JSON) instead of v2's manifests.
+- **Warnings pause the launch.** When `run` (or `resume` recreating a session)
+  has printed warnings, such as a cluster-admin kubeconfig or an agent whose
+  login cannot be brokered, it asks `==> N warnings above. Start the session?
+  [Y/n]` before it starts anything, because the agent's screen covers them once
+  it attaches. Enter starts it; `n` (or Ctrl-D) starts nothing and records the
+  session as declined. Without a terminal (a script, CI) it does not wait.
 - **`--runtime`** is new: a session runs under Kata (the default) or gVisor.
   See [Kata or gVisor](../how-to/runtimes.md).
 - **`--infra-token`** is brokered: the agent's variable holds a placeholder, and

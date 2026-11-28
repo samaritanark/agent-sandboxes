@@ -203,6 +203,7 @@ func (c *cmdCtx) resolveDependencies(sessionID, agent, mcps, services string) ([
 	}
 	for _, d := range deps {
 		if catalogue.Field(d.Path, "class", "") == "browser" {
+			c.warned++
 			e("WARN: this session includes a browser dependency. Even fully",
 				"      contained, a browser is a richer exfiltration channel WITHIN",
 				"      the allowlist than the bare agent (it can POST bodies, open",

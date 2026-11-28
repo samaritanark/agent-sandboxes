@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -136,6 +137,11 @@ func TestRunKubeconfigs(t *testing.T) {
 	if !strings.Contains(errb.String(), "WARN: kubeconfig '/k/a.yaml' can do anything in its cluster") || strings.Contains(errb.String(), "'/k/b.yaml' can do anything") ||
 		strings.Contains(out.String(), "could not check") {
 		t.Errorf("cluster-admin warning: %s", errb.String())
+	}
+	// the launch's pause in the VM counts it: one warning (a.yaml's), passed to the run only
+	if len(tr.runs) == 0 || !strings.Contains(strings.Join(tr.runs[len(tr.runs)-1], " "), HostWarningsEnv+"=1") ||
+		strings.Contains(fmt.Sprint(tr.bindingArgv), HostWarningsEnv) {
+		t.Errorf("the host's warnings did not reach the run: %q", tr.runs)
 	}
 	// the clusters reach the pre-pass and the run, without a credential
 	var desc []kubeCluster

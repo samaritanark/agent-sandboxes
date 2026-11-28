@@ -8,6 +8,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/agents"
@@ -214,6 +215,9 @@ func (c *cmdCtx) startSession(s LaunchSpec, rec SessionRecord) (mcp string, star
 			Source: sessionspec.SessionStore + "/" + rec.ID + "/" + MCPDir, Target: agents.MCPConfigDir, ReadOnly: true})
 	}
 	for _, l := range c.registryWarnings(spec) {
+		if strings.HasPrefix(l, "WARNING:") {
+			c.warned++
+		}
 		c.errOut("%s", l)
 	}
 	c.checkSharedTrees(s, rec)
@@ -250,6 +254,7 @@ func (c *cmdCtx) startSession(s LaunchSpec, rec SessionRecord) (mcp string, star
 			c.die("could not write the session's MCP configuration: %v", err)
 		}
 	}
+	c.confirmWarnings(rec)
 	c.out("==> Starting session...")
 	if err := l.Sessions.Start(spec); err != nil {
 		if isDir(rec.LogDir) { // the record shows the session ended, not running
@@ -308,4 +313,38 @@ func (c *cmdCtx) closingHistory(agent, tierV string) {
 	}
 	c.out("    Conversation history is kept in the sandbox VM for this agent, tier %s, and repository.", tierV)
 	c.out("    To continue: start a new session at tier %s on the same repository and use the agent's /resume command.", tierV)
+}
+
+// HostWarningsEnv is how many warnings the host binary printed for this launch before handing it
+// to the sandbox VM (the cluster-admin check, for one), so the pause counts them too.
+const HostWarningsEnv = "SANDBOX_HOST_WARNINGS"
+
+// confirmWarnings stops an interactive launch that printed warnings before the session starts:
+// the agent's screen covers the terminal once it attaches, so warnings would otherwise be read
+// only after the session. Nothing has started yet; declining ends the launch with its record
+// saying so. A launch without a terminal (a script, CI) does not wait.
+func (c *cmdCtx) confirmWarnings(rec SessionRecord) {
+	n := c.warned
+	if h, err := strconv.Atoi(c.env.Getenv(HostWarningsEnv)); err == nil && h > 0 && h < 1000 {
+		n += h
+	}
+	if n == 0 || !c.env.StdinTTY || c.stdin == nil {
+		return
+	}
+	word := "warnings"
+	if n == 1 {
+		word = "warning"
+	}
+	fmt.Fprintf(c.stderr, "\n==> %d %s above. Start the session? [Y/n] ", n, word)
+	l, err := c.stdin.ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(l)); err == nil && (a == "" || a == "y" || a == "yes") {
+		return
+	}
+	if isDir(rec.LogDir) { // the record shows the session ended, not running
+		audit.UpdateEndTime(rec.LogDir, c.stamp())
+		audit.RecordEndReason(rec.LogDir, "declined", "declined at the launch warnings")
+	}
+	c.errOut("")
+	c.errOut("Session %s not started.", rec.ID)
+	panic(exit(1))
 }

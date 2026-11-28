@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"os"
@@ -409,5 +410,64 @@ func TestAllowOnSandboxd(t *testing.T) {
 	errb.Reset()
 	if rc := Run([]string{"allow", id, "--add-domain", "example.org"}, e, &bytes.Buffer{}, &errb); rc != 1 || !strings.Contains(errb.String(), "not running") {
 		t.Errorf("stopped: %d %q", rc, errb.String())
+	}
+}
+
+// TestLaunchWarningPause: an interactive launch that printed warnings (the host's, passed in
+// HostWarningsEnv, or its own) asks before it starts anything; declining, or input ending, starts
+// nothing and records why. No warnings, or no terminal, does not wait.
+func TestLaunchWarningPause(t *testing.T) {
+	launch := func(tty bool, input, hostWarnings string) (int, *fakeSessions, Env, string) {
+		e, fs, _ := launchEnv(t)
+		e.StdinTTY, e.Stdin = tty, strings.NewReader(input)
+		g := e.Getenv
+		e.Getenv = func(k string) string {
+			if k == HostWarningsEnv {
+				return hostWarnings
+			}
+			return g(k)
+		}
+		var out, errb bytes.Buffer
+		rc := Run([]string{"run"}, e, &out, &errb)
+		return rc, fs, e, errb.String()
+	}
+	const ask = "==> 2 warnings above. Start the session? [Y/n] "
+	for _, in := range []string{"\n", "y\n", "YES\n"} {
+		if rc, fs, _, errs := launch(true, in, "2"); rc != 0 || len(fs.started) != 1 || !strings.Contains(errs, ask) {
+			t.Errorf("%q: %d %d\n%s", in, rc, len(fs.started), errs)
+		}
+	}
+	for _, in := range []string{"n\n", "no\n", "", "y"} {
+		rc, fs, e, errs := launch(true, in, "2")
+		if rc != 1 || len(fs.started) != 0 || !strings.Contains(errs, "not started") {
+			t.Errorf("%q: %d %d\n%s", in, rc, len(fs.started), errs)
+			continue
+		}
+		id := strings.Fields(errs[strings.Index(errs, "Session ses-")+len("Session "):])[0]
+		if b, _ := os.ReadFile(filepath.Join(e.LogsDir, id, "session.json")); !strings.Contains(string(b), `"end_reason": "declined"`) {
+			t.Errorf("%q: the record does not say it ended: %s", in, b)
+		}
+	}
+	// one warning; no warnings; no terminal; a host count that is not a number
+	if _, _, _, errs := launch(true, "\n", "1"); !strings.Contains(errs, "==> 1 warning above.") {
+		t.Errorf("one: %s", errs)
+	}
+	for name, c := range map[string]struct {
+		tty bool
+		hw  string
+	}{"none": {true, ""}, "no terminal": {false, "2"}, "garbage": {true, "x"}} {
+		if rc, fs, _, errs := launch(c.tty, "n\n", c.hw); rc != 0 || len(fs.started) != 1 || strings.Contains(errs, "Start the session?") {
+			t.Errorf("%s: %d %s", name, rc, errs)
+		}
+	}
+	// the VM's own warnings count too
+	e, _, _ := launchEnv(t)
+	e.StdinTTY = true
+	var errb bytes.Buffer
+	c := &cmdCtx{env: e, stdout: &bytes.Buffer{}, stderr: &errb, stdin: bufio.NewReader(strings.NewReader("\n"))}
+	c.warn("one")
+	c.confirmWarnings(SessionRecord{ID: "ses-x"})
+	if !strings.Contains(errb.String(), "==> 1 warning above.") {
+		t.Errorf("own warning: %s", errb.String())
 	}
 }

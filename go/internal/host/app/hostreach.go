@@ -24,6 +24,8 @@ import (
 )
 
 const (
+	// HostWarningsEnv is how many warnings the host printed for a launch (cli.HostWarningsEnv).
+	HostWarningsEnv = "SANDBOX_HOST_WARNINGS"
 	// SessionIDEnv names the session a launch is to start (cli.SessionIDEnv).
 	SessionIDEnv = "SANDBOX_SESSION_ID"
 	// HostEndpointsEnv is the launch's declared host endpoints, "ip:port" comma-separated

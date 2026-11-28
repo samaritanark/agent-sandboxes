@@ -112,6 +112,7 @@ type cmdCtx struct {
 	stdout, stderr io.Writer
 	stdin          *bufio.Reader
 	prepass        bool // the host's pre-pass (RunBindings): decide, print nothing, change nothing
+	warned         int  // warnings printed so far, which a launch stops on before it starts
 }
 
 func (c *cmdCtx) checks() checks.Ctx { return checks.Ctx{Env: c.env.Env, OrgFile: c.env.OrgBlockList} }
@@ -202,6 +203,7 @@ func (c *cmdCtx) warn(f string, a ...interface{}) {
 		yellow, reset = "\033[33m", "\033[0m"
 	}
 	fmt.Fprintf(c.stderr, "%sWARN:%s %s\n", yellow, reset, fmt.Sprintf(f, a...))
+	c.warned++
 }
 
 func (c *cmdCtx) out(f string, a ...interface{}) { fmt.Fprintf(c.stdout, f+"\n", a...) }
