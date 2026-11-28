@@ -1832,8 +1832,8 @@ m(UP, '\t\tif before != "" && olderVersion(info.ImageVersion, before) && !downgr
 m(UP, '\t\tif before != "" && olderVersion(info.ImageVersion, before) && !downgrade {', '\t\tif false {', R_UP)
 m(UP, '\t\tif err := d.RollBack(a.ctx); err != nil {\n\t\t\ta.die("could not put', '\t\tif err := error(nil); err != nil {\n\t\t\ta.die("could not put', R_UP)
 m(UP, '\t\tif len(live) > 0 {', '\t\tif false {', R_UP)
-m(UP, '\t\tif err := checkDiskImage(img); err != nil {', '\t\tif err := error(nil); err != nil {', R_UP)
-m(UP, '\t} else if !d.CanRollBack(a.ctx) {', '\t} else if false {', R_UP)
+m(UP, '\tif err := checkDiskImage(img); err != nil {', '\tif err := error(nil); err != nil {', R_UP + "|TestInstallRefusals")
+m(UP, '\t\tif !d.CanRollBack(a.ctx) {', '\t\tif false {', R_UP)
 m(UP, '\t\t\treturn na < nb', '\t\t\treturn na <= nb', R_UP, equivalent="equal parts are skipped before the comparison")
 m(UP, '\treturn len(ta) > len(tb)', '\treturn false', R_UP)
 m(UP, '\t\t\treturn na < nb', '\t\t\treturn ta[i] < tb[i]', R_UP)
@@ -2004,3 +2004,10 @@ m(IS, 'verify.NewShortCertificateIdentity(id.Issuer, "", "", id.SANRegex)', 'ver
 m(IS, r'`^https://github\.com/samaritanark/agent-sandboxes/\.github/workflows/release\.yaml@refs/heads/master$`', r'`https://github\.com/samaritanark/agent-sandboxes/\.github/workflows/release\.yaml@refs/heads/master`', R_IS, pkg="host/imagesig")
 m(IS, '\tif !ok || err != nil || len(raw) != 32 {', '\tif err != nil {', R_IS, pkg="host/imagesig")
 m(IS, '\tif id.Issuer == "" || id.SANRegex == "" {', '\tif false {', R_IS, pkg="host/imagesig", equivalent="sigstore-go refuses an empty certificate identity itself; this check states it first")
+# release images in install and upgrade
+R_REL = "TestUpgradeRelease|TestInstallRelease|TestInstallRefusals|TestUpgrade"
+m(UP, '\tif ref == "" && a.env.HostVersion == "" {', '\tif false {', R_REL, pkg="host/app")
+m(UP, '\tif rollback && (image != "" || ref != "") || image != "" && ref != "" {', '\tif image != "" && ref != "" {', R_REL, pkg="host/app")
+m(UP, '\tif !verified {\n\t\tfmt.Fprintf(a.env.Stderr, "WARNING: %s is a development image', '\tif true {\n\t\tfmt.Fprintf(a.env.Stderr, "WARNING: %s is a development image', R_REL, pkg="host/app")
+m("internal/host/app/install.go", '\tif image != "" && ref != "" {', '\tif false {', R_REL, pkg="host/app")
+m("internal/host/app/install.go", '\t\tcase "--image-ref":\n\t\t\tref = value()', '\t\tcase "--image-ref":\n\t\t\tvalue()', R_REL, pkg="host/app")

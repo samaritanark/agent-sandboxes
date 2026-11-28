@@ -35,6 +35,12 @@ type Transport interface {
 
 // Env is everything the dispatcher touches.
 type Env struct {
+	// HostVersion is this binary's release version ("" for a development build).
+	HostVersion string
+	// FetchImage fetches a release's appliance image for this machine and checks its signature
+	// (imagefetch, imagesig): ref names it ("" for this binary's own version from the release
+	// repository). It returns the raw disk and the image's version. nil: none (tests).
+	FetchImage func(ctx context.Context, ref string, out io.Writer) (path, version string, err error)
 	// Kubectl runs the host's kubectl with args and returns its output and error text (tests; nil
 	// runs kubectl).
 	Kubectl func(args []string) ([]byte, string, error)

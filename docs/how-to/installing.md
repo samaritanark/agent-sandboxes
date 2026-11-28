@@ -7,8 +7,12 @@ VM that runs everything else (the policy layer, `sandboxd`, the agents' Kata
 microVMs or gVisor sandboxes, and each session's gateway). `sandbox install` creates the VM from an
 appliance image.
 
-There are no signed release images yet, so you build the image yourself and
-install it with `--dev-image`. Coming from v2? Read
+`sandbox install` downloads the release image of its own version from
+`ghcr.io/samaritanark/agent-sandboxes-image` and checks its signature before
+using it (see [Updating](updating-the-cli.md#releases-and-their-signatures)).
+Until the first v3 release is published, and with a host binary you built
+yourself, you build the image too and install it with `--dev-image`, as below.
+Coming from v2? Read
 [Upgrading from v2](upgrading-from-v2.md) first; the install below also carries
 a v2 install over.
 

@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/app"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/driver"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/hyperv"
+	"github.com/samaritanark/agent-sandboxes/go/internal/host/imagefetch"
+	"github.com/samaritanark/agent-sandboxes/go/internal/host/imagesig"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/lima"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/netdvm"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/sizing"
@@ -102,5 +106,42 @@ func installDeps(home string) app.InstallDeps {
 		},
 		HostCPUs:   runtime.NumCPU(),
 		HostMemGiB: int(sizing.HostMemory() >> 30),
+	}
+}
+
+// fetchImage is install's and upgrade's release image: ref (default: this binary's own version
+// from the release repository), for this machine's architecture, its signature checked against
+// the release workflow's identity and Sigstore's pinned trusted root. Only the latest download is
+// kept in the cache; the VM keeps its own copy of its disk.
+func fetchImage(state string) func(context.Context, string, io.Writer) (string, string, error) {
+	return func(ctx context.Context, ref string, out io.Writer) (string, string, error) {
+		if ref == "" {
+			ref = imagefetch.DefaultRepository + ":" + version
+		}
+		r, err := imagefetch.ParseRef(ref)
+		if err != nil {
+			return "", "", err
+		}
+		trusted, err := imagesig.TrustedRoot()
+		if err != nil {
+			return "", "", err
+		}
+		cache := filepath.Join(state, "cache", "images")
+		f := &imagefetch.Fetcher{Arch: runtime.GOARCH, Cache: cache,
+			Verify: func(_ context.Context, _ imagefetch.Ref, manifestDigest string, bundle []byte) error {
+				return imagesig.Verify(trusted, imagesig.Release, bundle, manifestDigest)
+			}}
+		img, err := f.Fetch(ctx, r, out)
+		if err != nil {
+			return "", "", err
+		}
+		if old, _ := filepath.Glob(filepath.Join(cache, "*.raw")); len(old) > 1 {
+			for _, p := range old {
+				if p != img.Path {
+					os.Remove(p)
+				}
+			}
+		}
+		return img.Path, img.Version, nil
 	}
 }

@@ -22,6 +22,10 @@ import (
 	"github.com/samaritanark/agent-sandboxes/go/internal/tty"
 )
 
+// version is this binary's release version, set by the release build (-X main.version=X.Y.Z);
+// empty for a development build.
+var version string
+
 func main() {
 	// netd's processes (design D-31): started by the vfkit, qemu, and hyperv drivers, never by a user.
 	if len(os.Args) > 1 {
@@ -63,6 +67,7 @@ func main() {
 	os.Exit(app.Run(context.Background(), os.Args[1:], app.Env{
 		Driver: d, Transport: tr, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 		StdinTTY: tty, StateDir: state, User: name,
+		HostVersion: version, FetchImage: fetchImage(state),
 		Install:   installDeps(home),
 		BrokerKey: brokerkey.Default(state), SecretsDir: os.Getenv("SANDBOX_SECRETS_DIR"), Home: home,
 		HostCommands: map[string]func(context.Context, []string) int{

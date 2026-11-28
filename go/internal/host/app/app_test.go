@@ -193,7 +193,7 @@ func TestRemovedAndNotYet(t *testing.T) {
 	if r := run(t, d, tr, "", "ca"); r.rc != 1 || !strings.Contains(r.err, "not available") {
 		t.Errorf("ca: %+v", r)
 	}
-	if r := run(t, d, tr, "", "upgrade"); r.rc != 1 || !strings.Contains(r.err, "pass --image <path>") {
+	if r := run(t, d, tr, "", "upgrade"); r.rc != 1 || !strings.Contains(r.err, "keeps the VM's state on its system disk") {
 		t.Errorf("upgrade without an image: %+v", r)
 	}
 	var got []string

@@ -15,9 +15,12 @@ These run on your machine. They manage the VM, your secrets, agent logins, and
 the files that sync between your repositories and the VM.
 
 ```text
-sandbox install --dev-image <PATH> [OPTIONS]
-  --dev-image <PATH>        appliance image (raw; qcow2 for --driver lima).
-                            Development builds only: the signature is not checked
+sandbox install [OPTIONS]
+  --image-ref <REF>         the release image (default: this sandbox's version from
+                            ghcr.io/samaritanark/agent-sandboxes-image); its
+                            signature is checked before it is used
+  --dev-image <PATH>        a development image instead (raw; qcow2 for --driver
+                            lima); its signature is not checked
   --vm-cpus <N>             default: host CPUs less 2, at least 4
   --vm-memory <GiB>         default: host memory less 6 GiB, at least 8
   --vm-disk <GiB>           state disk, default 60
@@ -30,6 +33,12 @@ sandbox install --dev-image <PATH> [OPTIONS]
                             the hypervisor binary to use (default: on PATH)
   --skip-v2-migration       do not look for a v2 install to carry over
 sandbox setup ...           alias of install
+
+sandbox upgrade [--image-ref <REF> | --image <PATH>] [--allow-downgrade]
+                            replace the VM's system disk, keeping its state disk:
+                            this sandbox's release image by default (signature
+                            checked), another release, or a development image
+sandbox upgrade --rollback  put back the system disk the last upgrade replaced
 
 sandbox uninstall [--keep-vm] [--purge]
   Deletes the VM and its SSH keys. On a terminal it then asks, kind by kind,
@@ -166,8 +175,6 @@ this page says otherwise.
 
 ### Not available yet
 
-- `upgrade` from published, signed releases: `upgrade --image <path>` takes an
-  image you built (see [Updating](../how-to/updating-the-cli.md)).
 - Resuming a stopped tier 3 or opencode session, or one whose profile binds
   secrets: `resume` says why and prints the `run` command for an equivalent
   session. Other stopped sessions are recreated (see What changed).

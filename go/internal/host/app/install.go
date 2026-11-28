@@ -45,6 +45,10 @@ const installUsage = `Usage: sandbox install --dev-image <path> [options]
 Create and start the sandbox VM.
 
 Options:
+  --image-ref <ref>    The release image to install (default: this sandbox's own
+                       version, from ghcr.io/samaritanark/agent-sandboxes-image),
+                       for example an internal mirror's <registry>/<repo>:<version>.
+                       Its signature is checked before it is used.
   --dev-image <path>   A local appliance image (raw; qcow2 for --driver lima).
                        Development builds only: its signature is not checked.
   --vm-cpus <n>        VM CPUs (default: host CPUs less 2, at least 4)
@@ -62,7 +66,7 @@ Options:
 `
 
 func (a *app) install(args []string) int {
-	var image, tool, kind string
+	var image, ref, tool, kind string
 	skipV2 := false
 	tools := map[string]string{} // driver -> tool path given
 	var o sizing.Overrides
@@ -93,6 +97,8 @@ func (a *app) install(args []string) int {
 			continue
 		case "--dev-image":
 			image = value()
+		case "--image-ref":
+			ref = value()
 		case "--vm-cpus":
 			o.CPUs = value()
 		case "--vm-memory":
@@ -112,9 +118,8 @@ func (a *app) install(args []string) int {
 			a.die("install: unknown option '%s'", f)
 		}
 	}
-	if image == "" {
-		fmt.Fprint(a.env.Stderr, installUsage)
-		a.die("install: no image. Signed appliance images are not published yet; pass a development image with --dev-image.")
+	if image != "" && ref != "" {
+		a.die("install: --dev-image and --image-ref name different images; pass one")
 	}
 	cpus, err := sizing.CPUs(o, a.env.Install.HostCPUs)
 	if err != nil {
@@ -128,15 +133,9 @@ func (a *app) install(args []string) int {
 	if err != nil {
 		a.die("%v", err)
 	}
-	img, err := filepath.Abs(image)
-	if err != nil {
-		a.die("%v", err)
-	}
-	if st, err := os.Stat(img); err != nil || !st.Mode().IsRegular() {
-		a.die("the image %s is not a file", img)
-	}
-	if err := checkDiskImage(img); err != nil {
-		a.die("%v", err)
+	img := ""
+	if image != "" {
+		img = a.localImage(image)
 	}
 
 	if len(tools) > 1 {
@@ -174,7 +173,11 @@ func (a *app) install(args []string) int {
 	for _, p := range caps.Problems {
 		fmt.Fprintf(a.env.Stderr, "WARNING: %s\n", p)
 	}
-	fmt.Fprintf(a.env.Stderr, "WARNING: %s is a development image; its signature is not checked.\n", img)
+	if img == "" { // after the host's checks, so an unsuitable host downloads nothing
+		img = a.releaseImage(ref)
+	} else {
+		fmt.Fprintf(a.env.Stderr, "WARNING: %s is a development image; its signature is not checked.\n", img)
+	}
 
 	vmState := filepath.Join(a.env.StateDir, "vm")
 	if err := os.MkdirAll(vmState, 0o700); err != nil {

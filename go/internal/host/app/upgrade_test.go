@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,6 +144,65 @@ func TestOlderVersion(t *testing.T) {
 		{"3.0.0", "3.0.0-dev.29", false}, {"3.0.1", "3.0.0", false}, {"2.9.9", "3.0.0", true}, {"3.0.0", "3.0.0", false}, {"", "3.0.0", false}} {
 		if got := olderVersion(c.a, c.b); got != c.older {
 			t.Errorf("%s < %s: %v", c.a, c.b, got)
+		}
+	}
+}
+
+// TestUpgradeRelease: with no --image, the release image of this binary's version (or
+// --image-ref's) is fetched and its signature checked before the VM is stopped, so a fetch that
+// fails leaves it running; a development build without a version is refused; and the options
+// that name different disks are refused together.
+func TestUpgradeRelease(t *testing.T) {
+	state := t.TempDir()
+	img := filepath.Join(state, "fetched.raw")
+	head := make([]byte, 1024)
+	copy(head[512:], "EFI PART")
+	os.WriteFile(img, head, 0o644)
+	rel := func(v string) string { return "IMAGE_VERSION=" + v + "\nCONTROL_API=1\n" }
+	setup := func(version string, fetchErr error) (*diskDriver, Env, *bytes.Buffer, *bytes.Buffer, *[]string) {
+		tr := &fakeTransport{}
+		d := &diskDriver{Mock: &driver.Mock{State: driver.Running}, tr: tr, current: rel("3.0.0"), next: rel("3.0.1")}
+		d.apply()
+		var out, errb bytes.Buffer
+		var fetched []string
+		clock := time.Unix(1800000000, 0)
+		env := Env{Driver: d, Transport: tr, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, StateDir: state,
+			Now:     func() time.Time { clock = clock.Add(10 * time.Millisecond); return clock },
+			Install: InstallDeps{ReadyTimeout: 30 * time.Millisecond, Poll: 5 * time.Millisecond}, HostVersion: version,
+			FetchImage: func(_ context.Context, ref string, _ io.Writer) (string, string, error) {
+				// what the driver had been asked when the fetch came
+				fetched = append(fetched, ref+"|"+strings.Join(d.Calls, ","))
+				return img, "3.0.1", fetchErr
+			}}
+		return d, env, &out, &errb, &fetched
+	}
+	d, env, out, errb, fetched := setup("3.0.1", nil)
+	if rc := Run(context.Background(), []string{"upgrade"}, env); rc != 0 {
+		t.Fatalf("%d\n%s\n%s", rc, out.String(), errb.String())
+	}
+	if len(*fetched) != 1 || strings.Contains((*fetched)[0], "Stop") || len(d.replaced) != 1 || d.replaced[0] != img ||
+		strings.Contains(errb.String(), "development image") || !strings.Contains(out.String(), "signature is the release workflow's") {
+		t.Errorf("fetched %q replaced %q\n%s\n%s", *fetched, d.replaced, out.String(), errb.String())
+	}
+	_, env, _, _, fetched = setup("3.0.1", nil)
+	if rc := Run(context.Background(), []string{"upgrade", "--image-ref", "mirror.example/sbx/image:3.0.1"}, env); rc != 0 ||
+		len(*fetched) != 1 || !strings.HasPrefix((*fetched)[0], "mirror.example/sbx/image:3.0.1|") {
+		t.Errorf("--image-ref: %d %q", rc, *fetched)
+	}
+	d, env, _, errb, _ = setup("3.0.1", errors.New("the signature check refused it"))
+	if rc := Run(context.Background(), []string{"upgrade"}, env); rc != 1 || !strings.Contains(errb.String(), "refused it") ||
+		strings.Contains(strings.Join(d.Calls, ","), "Stop") || len(d.replaced) != 0 {
+		t.Errorf("a failed fetch: %d %q %s", rc, d.Calls, errb.String())
+	}
+	d, env, _, errb, fetched = setup("", nil)
+	if rc := Run(context.Background(), []string{"upgrade"}, env); rc != 1 || !strings.Contains(errb.String(), "development build") ||
+		len(*fetched) != 0 || strings.Contains(strings.Join(d.Calls, ","), "Stop") {
+		t.Errorf("a development build: %d %s", rc, errb.String())
+	}
+	for _, args := range [][]string{{"--image", img, "--image-ref", "x.io/a:1"}, {"--rollback", "--image", img}, {"--rollback", "--image-ref", "x.io/a:1"}} {
+		d, env, _, errb, fetched = setup("3.0.1", nil)
+		if rc := Run(context.Background(), append([]string{"upgrade"}, args...), env); rc != 1 || !strings.Contains(errb.String(), "pass one") || len(*fetched) != 0 {
+			t.Errorf("%q: %d %s", args, rc, errb.String())
 		}
 	}
 }

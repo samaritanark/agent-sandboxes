@@ -40,10 +40,10 @@ func TestVerify(t *testing.T) {
 		t.Error("verified for another manifest's digest")
 	}
 	for name, who := range map[string][2]string{
-		"a fork":            {"https://github.com/someone/agent-sandboxes/.github/workflows/release.yaml@refs/heads/master", github},
-		"another workflow":  {"https://github.com/samaritanark/agent-sandboxes/.github/workflows/test.yaml@refs/heads/master", github},
-		"a pull request":    {"https://github.com/samaritanark/agent-sandboxes/.github/workflows/release.yaml@refs/pull/7/merge", github},
-		"another issuer":    {releaseSAN, "https://accounts.google.com"},
+		"a fork":             {"https://github.com/someone/agent-sandboxes/.github/workflows/release.yaml@refs/heads/master", github},
+		"another workflow":   {"https://github.com/samaritanark/agent-sandboxes/.github/workflows/test.yaml@refs/heads/master", github},
+		"a pull request":     {"https://github.com/samaritanark/agent-sandboxes/.github/workflows/release.yaml@refs/pull/7/merge", github},
+		"another issuer":     {releaseSAN, "https://accounts.google.com"},
 		"a lookalike suffix": {releaseSAN + "x", github},
 	} {
 		e, err := vs.Sign(who[0], who[1], manifest)

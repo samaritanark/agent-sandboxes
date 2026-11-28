@@ -15,6 +15,7 @@ type Mock struct {
 	Fail     map[string]error // method name -> error to return
 	Calls    []string
 	Created  *SeedConfig
+	Image    ImageRef // the image Create was given
 	Resource Resources
 }
 
@@ -27,14 +28,14 @@ func (m *Mock) Name() string { return "mock" }
 
 func (m *Mock) Probe(context.Context) (Capabilities, error) { return m.Caps, m.call("Probe") }
 
-func (m *Mock) Create(_ context.Context, _ ImageRef, res Resources, seed SeedConfig) error {
+func (m *Mock) Create(_ context.Context, img ImageRef, res Resources, seed SeedConfig) error {
 	if err := m.call("Create"); err != nil {
 		return err
 	}
 	if m.State != NotCreated {
 		return fmt.Errorf("the sandbox VM already exists")
 	}
-	m.State, m.Created, m.Resource = Stopped, &seed, res
+	m.State, m.Created, m.Resource, m.Image = Stopped, &seed, res, img
 	return nil
 }
 

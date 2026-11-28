@@ -1,72 +1,72 @@
 ---
 # yaml-language-server:$schema=https://json.schemastore.org/github-workflow.json
 #
-# Build, tag, and publish a GitHub Release on every merge to master.
+# Build, sign, and publish a v3 release on every merge to master (owner decisions 2026-11-28:
+# keyless cosign; versions as in v2, from 3.0.0; signed tags).
 #
-# GitHub is the single source of truth for versioning. This workflow
-# computes the next version from existing tags plus a marker in the merged
-# PR's title, builds the source tarball, then creates the tag and Release
-# together via `gh release create`.
+# Versioning (as v2's): a patch bump by default; [bump:minor] or [bump:major] in the merged PR's
+# title; the first v3 release is v3.0.0 whatever the latest v2 tag is.
 #
-# Versioning:
-#   - Patch bump by default (vX.Y.Z -> vX.Y.(Z+1)).
-#   - Override via a marker in the merged PR's title:
-#       [bump:minor]  -> vX.(Y+1).0
-#       [bump:major]  -> v(X+1).0.0
-#   - With no tags yet, the first release is v0.0.1 — or v1.0.0 if the
-#     merged PR's title contains [bump:major].
-#
-# Artifact: a source tarball (agent-sandboxes-vX.Y.Z.tar.gz). `task release`
-# resolves the version once (here, with full git history) and embeds it in a
-# .version file inside the tarball; the packaged bin/sandbox only reads that
-# file at runtime, so `sandbox version` reports the release tag without ever
-# recomputing from git.
+# What a release is:
+#   - The appliance image for each architecture: an OCI artifact in
+#     ghcr.io/samaritanark/agent-sandboxes-image, tagged <version>-<arch>, of artifactType
+#     application/vnd.samaritanark.sandbox.appliance.v1 with one layer, the raw disk gzipped
+#     (application/vnd.samaritanark.sandbox.appliance.disk.raw.v1+gzip), IMAGE_VERSION in its
+#     annotations; and an index tagged <version> naming both by platform
+#     (go/internal/host/imagefetch reads exactly this).
+#   - Each architecture's manifest signed with keyless cosign (this workflow's GitHub identity,
+#     Sigstore's Fulcio and Rekor): the bundle signs the manifest's exact bytes and is pushed under
+#     the tag sha256-<manifest digest>.sigstore, where the host binary looks for it
+#     (go/internal/host/imagesig pins this workflow on master as the only signer).
+#   - The host binary for each platform, with a Sigstore bundle each, attached to the GitHub
+#     release.
+#   - A tag signed with gitsign (keyless), then the GitHub release on it.
 
 on:  # yamllint disable-line rule:truthy
   push:
     branches:
       - master
   workflow_dispatch:
-    inputs:
-      bump:
-        type: choice
-        options: [patch, minor, major]
-        default: patch
 
-# Serialize releases so two quick merges can't race on version computation
-# (both reading the same "latest tag" and computing the same next version).
+# Serialize releases so two quick merges can't race on version computation.
 concurrency:
   group: release
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
+env:
+  REPOSITORY: ghcr.io/samaritanark/agent-sandboxes-image
+  ARTIFACT_TYPE: application/vnd.samaritanark.sandbox.appliance.v1
+  DISK_LAYER: application/vnd.samaritanark.sandbox.appliance.disk.raw.v1+gzip
+  BUNDLE_TYPE: application/vnd.dev.sigstore.bundle.v0.3+json
+  ORAS_VERSION: 1.3.6
+  ORAS_SHA256: 66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0
+  COSIGN_VERSION: 3.1.4
+  COSIGN_SHA256: 424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+  GITSIGN_VERSION: 0.18.0
+  GITSIGN_SHA256: 2bc625472a08fea3bb6a57982c7d8b4978d1032251d305ceef3bf2ded0ca4483
+
 jobs:
-  release:
-    name: Release
-    # Gitea now only mirrors GitHub — GitHub owns versioning and releases.
-    # But this file lives at .github/workflows/, which Gitea Actions also
-    # reads by default, so if Gitea Actions is enabled a mirror push to
-    # master would run this job there too and fail at `gh release create`.
-    # On Gitea, github.server_url is the Gitea server URL, so this guard is
-    # false and the job is skipped — releases only ever happen on github.com.
+  version:
+    name: Version
+    # Gitea mirrors GitHub and would read this file too; releases only ever happen on github.com.
     if: github.server_url == 'https://github.com'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
-      contents: write        # create tags and releases
-      pull-requests: read     # read the merged PR title for the bump marker
+      contents: read
+      pull-requests: read  # the merged PR's title, for the bump marker
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
-      - name: Checkout (full history + tags for version computation)
+      - name: Checkout (full history and tags)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Install Taskfile
-        uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611
-        with:
-          version: 3.x
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Compute next version from tags + PR title marker
+      - name: Compute the next version
         id: ver
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -74,69 +74,202 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-
-          # Look up the PR that produced this merge commit. Squash and
-          # merge-commit strategies both yield exactly one PR per master
-          # commit. If the API returns nothing (e.g. a direct push to
-          # master), fall back to a patch bump silently.
-          pr_title=$(gh api "repos/${REPO}/commits/${SHA}/pulls" \
-            --jq '.[0].title // ""' 2>/dev/null || echo "")
+          pr_title=$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq '.[0].title // ""' 2>/dev/null || echo "")
           echo "PR title: ${pr_title}"
-
           latest=$(git tag -l 'v*' --sort=-v:refname | head -1)
-          if [[ -z "${latest}" ]]; then
-            latest="v0.0.0"
-          fi
-          echo "Latest tag: ${latest}"
-
-          ver="${latest#v}"
-          IFS=. read -r major minor patch <<< "${ver}"
-
-          if [[ "${pr_title}" == *"[bump:major]"* ]]; then
-            major=$((major + 1)); minor=0; patch=0
+          latest="${latest:-v0.0.0}"
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          if (( major < 3 )); then
+            next="3.0.0"  # the first v3 release, whatever v2's last tag was
+          elif [[ "${pr_title}" == *"[bump:major]"* ]]; then
+            next="$((major + 1)).0.0"
           elif [[ "${pr_title}" == *"[bump:minor]"* ]]; then
-            minor=$((minor + 1)); patch=0
+            next="${major}.$((minor + 1)).0"
           else
-            patch=$((patch + 1))
+            next="${major}.${minor}.$((patch + 1))"
           fi
-
-          next="v${major}.${minor}.${patch}"
-          echo "Next version: ${next}"
+          echo "Latest tag ${latest}; next ${next}"
           echo "version=${next}" >> "${GITHUB_OUTPUT}"
 
-      - name: Build release artifact
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: task release VERSION="${VERSION}"
+  image:
+    name: Appliance image (${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      MKOSI_COMMIT: ecf7f5702bb2052b7a69cab3fe7d37bc3b9ad77b  # v27.1, as image.yaml
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Create tag and publish GitHub Release with assets
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+
+      - name: Install the build tools
+        run: |
+          set -eu
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq systemd-ukify systemd-boot systemd-boot-efi mtools dosfstools zstd cpio \
+            qemu-utils python3-venv bubblewrap dpkg-dev cargo-1.91 rustc-1.91 libcap-ng-dev libseccomp-dev pigz
+          sudo python3 -m venv /opt/mkosi
+          sudo /opt/mkosi/bin/pip install -q "git+https://github.com/systemd/mkosi@${MKOSI_COMMIT}"
+
+      - name: Build the image
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.ver.outputs.version }}
           SHA: ${{ github.sha }}
         run: |
-          set -euo pipefail
-          # Short provenance intro; --generate-notes appends the changelog
-          # (merged PRs since the previous release, contributors, and a
-          # "Full Changelog" compare link) beneath it.
-          body=$(printf 'Automated release built from %s.\n' "${SHA}")
+          set -eu
+          sudo env HOME=/root PATH="${PATH}" IMAGE_COMMIT="${SHA}" image/build.sh "${VERSION}"
+          mkdir -p dist
+          # -n: no name or time in the gzip header, so the layer is the same bytes for the same disk
+          sudo pigz -n -c image/mkosi.output/sandbox-appliance.raw > "dist/disk-${{ matrix.arch }}.raw.gz"
+          ls -l dist
 
-          # Collect asset paths into an array so paths with spaces are safe.
-          assets=()
-          for asset in dist/agent-sandboxes-*; do
-            [[ -f "${asset}" ]] && assets+=("${asset}")
+      - name: Keep it for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: dist/disk-${{ matrix.arch }}.raw.gz
+          retention-days: 3
+          compression-level: 0
+
+  binaries:
+    name: Host binaries
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+
+      - name: Build every release target
+        working-directory: go
+        run: |
+          set -eu
+          mkdir -p ../dist
+          for t in darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
+            os="${t%/*}" arch="${t#*/}" ext=""
+            [[ "${os}" == windows ]] && ext=".exe"
+            CGO_ENABLED=0 GOOS="${os}" GOARCH="${arch}" go build -trimpath -buildvcs=false \
+              -ldflags "-s -w -X main.version=${VERSION}" -o "../dist/sandbox-${VERSION}-${os}-${arch}${ext}" ./cmd/sandbox
           done
+          ls -l ../dist
 
-          # `gh release create` creates the tag at --target if it does not
-          # already exist, then publishes the release — tag and release in
-          # one atomic step, pointed at the exact commit that was built.
-          # --generate-notes builds the changelog from PRs merged since the
-          # previous release (auto-detected, so the very first release just
-          # summarizes from the beginning). Grouping can be tuned later by
-          # adding .github/release.yml.
-          gh release create "${VERSION}" \
-            --target "${SHA}" \
-            --title "${VERSION}" \
-            --notes "${body}" \
-            --generate-notes \
+      - name: Keep them for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: binaries
+          path: dist/
+          retention-days: 3
+
+  publish:
+    name: Sign and publish
+    needs: [version, image, binaries]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write  # the tag and the release
+      packages: write  # the images on ghcr.io
+      id-token: write  # keyless signing: this job's GitHub identity, for Fulcio and gitsign
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Install oras, cosign, and gitsign (pinned, checksums checked)
+        run: |
+          set -eu
+          mkdir -p "${RUNNER_TEMP}/bin" && cd "${RUNNER_TEMP}"
+          curl -fsSLo oras.tgz "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          echo "${ORAS_SHA256}  oras.tgz" | sha256sum -c -
+          tar -xzf oras.tgz -C bin oras
+          curl -fsSLo bin/cosign "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  bin/cosign" | sha256sum -c -
+          curl -fsSLo bin/gitsign "https://github.com/sigstore/gitsign/releases/download/v${GITSIGN_VERSION}/gitsign_${GITSIGN_VERSION}_linux_amd64"
+          echo "${GITSIGN_SHA256}  bin/gitsign" | sha256sum -c -
+          chmod +x bin/*
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
+      - name: Fetch the images and binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "${GH_TOKEN}" | oras login ghcr.io -u "${ACTOR}" --password-stdin
+
+      - name: Push and sign each architecture's image, then the index
+        run: |
+          set -euo pipefail
+          cd dist
+          entries=()
+          for arch in amd64 arm64; do
+            disk="disk-${arch}.raw.gz"
+            oras push "${REPOSITORY}:${VERSION}-${arch}" --artifact-type "${ARTIFACT_TYPE}" \
+              --annotation "org.opencontainers.image.version=${VERSION}" \
+              --annotation "org.opencontainers.image.revision=${GITHUB_SHA}" \
+              "${disk}:${DISK_LAYER}"
+            oras manifest fetch "${REPOSITORY}:${VERSION}-${arch}" --output "manifest-${arch}.json"
+            digest="sha256:$(sha256sum "manifest-${arch}.json" | cut -d' ' -f1)"
+            # the bundle signs the manifest's exact bytes: the host checks it against the digest
+            # it fetched the manifest by
+            cosign sign-blob --yes --bundle "manifest-${arch}.sigstore.json" "manifest-${arch}.json"
+            oras push "${REPOSITORY}:${digest/:/-}.sigstore" --artifact-type "${BUNDLE_TYPE}" \
+              "manifest-${arch}.sigstore.json:${BUNDLE_TYPE}"
+            size=$(stat -c %s "manifest-${arch}.json")
+            entries+=("{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"digest\":\"${digest}\",\"size\":${size},\"platform\":{\"os\":\"linux\",\"architecture\":\"${arch}\"}}")
+          done
+          (IFS=,; printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[%s]}' "${entries[*]}") > index.json
+          oras manifest push --media-type application/vnd.oci.image.index.v1+json "${REPOSITORY}:${VERSION}" index.json
+
+      - name: Sign the host binaries
+        run: |
+          set -euo pipefail
+          cd dist
+          for b in sandbox-"${VERSION}"-*; do
+            cosign sign-blob --yes --bundle "${b}.sigstore.json" "${b}"
+          done
+          sha256sum sandbox-"${VERSION}"-* > "sandbox-${VERSION}-checksums.txt"
+
+      - name: Tag with gitsign and publish the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # gitsign signs with this job's GitHub identity (Actions' OIDC token), as cosign does
+          git -c gpg.format=x509 -c gpg.x509.program=gitsign tag -s "v${VERSION}" "${GITHUB_SHA}" -m "v${VERSION}"
+          git push origin "v${VERSION}"
+          assets=()
+          for a in dist/sandbox-"${VERSION}"-*; do assets+=("${a}"); done
+          gh release create "v${VERSION}" --verify-tag --title "v${VERSION}" --generate-notes \
+            --notes "$(printf 'Built from %s. Appliance image: %s:%s (signed; see docs/how-to/updating-the-cli.md).\n' "${GITHUB_SHA}" "${REPOSITORY}" "${VERSION}")" \
             "${assets[@]}"

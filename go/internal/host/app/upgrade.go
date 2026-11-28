@@ -1,7 +1,7 @@
 package app
 
-// `sandbox upgrade` (design 10), for development images until signed releases are published: the
-// VM's state (sessions' records, workspace copies, agent logins and homes, built images, the broker
+// `sandbox upgrade` (design 10): the release image of this binary's version (or --image-ref's),
+// its signature checked, or a development image (--image). The VM's state (sessions' records, workspace copies, agent logins and homes, built images, the broker
 // store) is on its state disk, so an upgrade replaces only the system disk. Sessions must be
 // stopped first. The new image must boot and answer the handshake, and must not be older than the
 // one it replaces unless --allow-downgrade is given; otherwise the previous system disk, which is
@@ -18,10 +18,14 @@ import (
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/driver"
 )
 
-const upgradeUsage = `Usage: sandbox upgrade --image <path> [--allow-downgrade]
+const upgradeUsage = `Usage: sandbox upgrade [--image-ref <ref> | --image <path>] [--allow-downgrade]
        sandbox upgrade --rollback
 
-  --image <path>       A local appliance image (raw). Signed releases are not published yet.
+  (no option)          The release image of this sandbox's version, from
+                       ghcr.io/samaritanark/agent-sandboxes-image, its signature checked.
+  --image-ref <ref>    Another release image, for example an internal mirror's
+                       <registry>/<repo>:<version>; its signature is checked.
+  --image <path>       A local development image (raw); its signature is not checked.
   --allow-downgrade    Accept an image older than the installed one (recorded).
   --rollback           Put back the system disk the last upgrade replaced.
 
@@ -30,7 +34,7 @@ sessions first (sandbox list, sandbox stop).
 `
 
 func (a *app) upgrade(args []string) int {
-	image, downgrade, rollback := "", false, false
+	image, ref, downgrade, rollback := "", "", false, false
 	for i := 0; i < len(args); i++ {
 		switch v := args[i]; {
 		case v == "--image" && i+1 < len(args):
@@ -38,6 +42,11 @@ func (a *app) upgrade(args []string) int {
 			i++
 		case strings.HasPrefix(v, "--image="):
 			image = v[len("--image="):]
+		case v == "--image-ref" && i+1 < len(args):
+			ref = args[i+1]
+			i++
+		case strings.HasPrefix(v, "--image-ref="):
+			ref = v[len("--image-ref="):]
 		case v == "--allow-downgrade":
 			downgrade = true
 		case v == "--rollback":
@@ -46,34 +55,31 @@ func (a *app) upgrade(args []string) int {
 			fmt.Fprint(a.env.Stdout, upgradeUsage)
 			return 0
 		case v == "--app" || v == "--infra" || v == "--all":
-			a.die("upgrade %s was v2's: in v3 the host binary is updated by its package manager, and the VM with: sandbox upgrade --image <path>", v)
+			a.die("upgrade %s was v2's: in v3 the host binary is updated from its release, and the VM with: sandbox upgrade", v)
 		default:
 			fmt.Fprint(a.env.Stderr, upgradeUsage)
 			a.die("upgrade: unknown option '%s'", v)
 		}
 	}
-	if (image == "") == !rollback {
+	if rollback && (image != "" || ref != "") || image != "" && ref != "" {
 		fmt.Fprint(a.env.Stderr, upgradeUsage)
-		a.die("upgrade: pass --image <path> (signed releases are not published yet) or --rollback")
+		a.die("upgrade: --image, --image-ref, and --rollback each name a different disk; pass one")
 	}
 	d, ok := a.env.Driver.(driver.SystemDiskReplacer)
 	if !ok {
 		a.die("the %s driver keeps the VM's state on its system disk; to change its image: sandbox uninstall, then sandbox install", a.env.Driver.Name())
 	}
-	img := ""
-	if image != "" {
-		var err error
-		if img, err = filepath.Abs(a.expandTilde(image)); err != nil {
-			a.die("%v", err)
+	img, verified := "", false
+	switch {
+	case image != "":
+		img = a.localImage(a.expandTilde(image))
+	case rollback:
+		if !d.CanRollBack(a.ctx) {
+			a.die("no previous system disk is kept: nothing to roll back to")
 		}
-		if st, err := os.Stat(img); err != nil || !st.Mode().IsRegular() {
-			a.die("the image %s is not a file", img)
-		}
-		if err := checkDiskImage(img); err != nil {
-			a.die("%v", err)
-		}
-	} else if !d.CanRollBack(a.ctx) {
-		a.die("no previous system disk is kept: nothing to roll back to")
+	default:
+		// before the VM is stopped: a download that fails leaves it running as it was
+		img, verified = a.releaseImage(ref), true
 	}
 	before := a.stopForUpgrade()
 	if rollback {
@@ -85,7 +91,9 @@ func (a *app) upgrade(args []string) int {
 		fmt.Fprintf(a.env.Stdout, "The sandbox VM is rolled back: image %s → %s.\n", before, info.ImageVersion)
 		return 0
 	}
-	fmt.Fprintf(a.env.Stderr, "WARNING: %s is a development image; its signature is not checked.\n", img)
+	if !verified {
+		fmt.Fprintf(a.env.Stderr, "WARNING: %s is a development image; its signature is not checked.\n", img)
+	}
 	fmt.Fprintln(a.env.Stdout, "==> Replacing the sandbox VM's system disk (its state disk is kept)...")
 	if err := d.ReplaceSystemDisk(a.ctx, driver.ImageRef{Path: img}); err != nil {
 		a.startAgain()
@@ -240,4 +248,36 @@ func versionParts(v string) []string {
 		out = append(out, cur)
 	}
 	return out
+}
+
+// localImage is a development image's absolute path, checked to be a disk image.
+func (a *app) localImage(p string) string {
+	img, err := filepath.Abs(p)
+	if err != nil {
+		a.die("%v", err)
+	}
+	if st, err := os.Stat(img); err != nil || !st.Mode().IsRegular() {
+		a.die("the image %s is not a file", img)
+	}
+	if err := checkDiskImage(img); err != nil {
+		a.die("%v", err)
+	}
+	return img
+}
+
+// releaseImage fetches a release's appliance image and checks its signature: ref, or this
+// binary's own version.
+func (a *app) releaseImage(ref string) string {
+	if ref == "" && a.env.HostVersion == "" {
+		a.die("this sandbox is a development build, so it has no release image of its own: pass a development image (--dev-image or --image <path>), or a release with --image-ref ghcr.io/samaritanark/agent-sandboxes-image:<version>")
+	}
+	if a.env.FetchImage == nil {
+		a.die("this build cannot fetch release images")
+	}
+	p, version, err := a.env.FetchImage(a.ctx, ref, a.env.Stdout)
+	if err != nil {
+		a.die("could not get the appliance image: %v", err)
+	}
+	fmt.Fprintf(a.env.Stdout, "==> The image's signature is the release workflow's (image %s).\n", version)
+	return a.localImage(p)
 }

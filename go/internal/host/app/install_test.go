@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,7 +103,8 @@ func TestInstallRefusals(t *testing.T) {
 		caps driver.Capabilities
 		want string
 	}{
-		{[]string{}, driver.Capabilities{NestedVirt: true}, "no image"},
+		{[]string{}, driver.Capabilities{NestedVirt: true}, "is a development build"},
+		{[]string{"--dev-image", img, "--image-ref", "ghcr.io/x/y:1"}, driver.Capabilities{NestedVirt: true}, "name different images"},
 		{[]string{"--dev-image", "/nonexistent"}, driver.Capabilities{NestedVirt: true}, "is not a file"},
 		{[]string{"--dev-image", notImage}, driver.Capabilities{NestedVirt: true}, "neither a qcow2 image nor a raw disk"},
 		{[]string{"--dev-image", img, "--vm-cpus", "0"}, driver.Capabilities{NestedVirt: true}, "--vm-cpus must be >= 1"},
@@ -238,6 +240,39 @@ func TestInstallFindsV2(t *testing.T) {
 		}
 		if got := strings.Contains(out.String(), "==> Found a v2 install"); got == skip {
 			t.Errorf("skip=%v: %s", skip, out)
+		}
+	}
+}
+
+// TestInstallRelease: with no --dev-image, install fetches this binary's release image (or
+// --image-ref's), its signature checked, after the host's checks, so a host that cannot run the
+// VM downloads nothing; the image is installed without the development-image warning.
+func TestInstallRelease(t *testing.T) {
+	img := image(t)
+	for _, c := range []struct {
+		args    []string
+		nested  bool
+		wantRef string
+		fetch   bool
+	}{{nil, true, "", true}, {[]string{"--image-ref", "mirror.example/sbx/image:3.0.1"}, true, "mirror.example/sbx/image:3.0.1", true}, {nil, false, "", false}} {
+		d := &driver.Mock{Caps: driver.Capabilities{NestedVirt: c.nested, Problems: []string{"no nesting"}}, EP: driver.SSHEndpoint{Host: "h", Port: 1, User: "root", HostKey: "k"}}
+		env, out, errb := installEnv(t, d, &fakeTransport{release: goodRelease})
+		var refs []string
+		env.HostVersion = "3.0.1"
+		env.FetchImage = func(_ context.Context, ref string, _ io.Writer) (string, string, error) {
+			refs = append(refs, ref)
+			return img, "3.0.1", nil
+		}
+		Run(context.Background(), append([]string{"install", "--skip-v2-migration"}, c.args...), env)
+		if !c.fetch {
+			if len(refs) != 0 || d.Created != nil {
+				t.Errorf("an unsuitable host fetched %q", refs)
+			}
+			continue
+		}
+		if len(refs) != 1 || refs[0] != c.wantRef || d.Image.Path != img || strings.Contains(errb.String(), "development image") ||
+			!strings.Contains(out.String(), "signature is the release workflow's") {
+			t.Errorf("%q: refs %q image %q\n%s\n%s", c.args, refs, d.Image.Path, out.String(), errb.String())
 		}
 	}
 }
