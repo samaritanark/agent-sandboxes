@@ -99,10 +99,12 @@ var allowed = map[string][]string{
 	"host/hvlink": {},
 	// the appliance image from an OCI registry (5.3.2): standard library only
 	"host/imagefetch": {},
-	"host/sshx":       {"host/driver"},
-	"host/gitref":     {},
-	"host/proxycert":  {},
-	"host/brokerkey":  {"brokerseal"},
+	// a release's signature, with sigstore-go (owner decision 2026-11-28)
+	"host/imagesig":  {},
+	"host/sshx":      {"host/driver"},
+	"host/gitref":    {},
+	"host/proxycert": {},
+	"host/brokerkey": {"brokerseal"},
 }
 
 // hostSafe is every internal package the host binary may depend on, directly or not (5.1.1).
@@ -155,6 +157,8 @@ var thirdParty = map[string][]string{
 	// Envoy's API types and gRPC for the gateway and broker (owner decision, 2026-11-25)
 	"gateway/authz":  {"github.com/envoyproxy/go-control-plane/", "google.golang.org/grpc", "google.golang.org/genproto/"},
 	"gateway/broker": {"github.com/envoyproxy/go-control-plane/", "google.golang.org/grpc", "google.golang.org/genproto/"},
+	// keyless cosign verification of releases (owner decision, 2026-11-28)
+	"host/imagesig": {"github.com/sigstore/sigstore-go/"},
 	// Credential Manager for the broker key on Windows (owner decision, 2026-11-25, seventh round)
 	"host/brokerkey": {"golang.org/x/sys/windows"},
 }

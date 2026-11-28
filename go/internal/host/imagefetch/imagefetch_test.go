@@ -26,7 +26,8 @@ type registry struct {
 	*httptest.Server
 	blobs     map[string][]byte // by digest
 	manifests map[string][]byte // by tag or digest
-	pulls     int               // blob downloads
+	pulls     int               // disk downloads
+	disks     map[string]bool   // the disks' digests
 	tamper    bool              // serve a changed disk
 	realm     string            // the token realm advertised (default: this server)
 }
@@ -41,7 +42,7 @@ func gz(b []byte) []byte {
 
 // newRegistry serves an index of two images, each its own disk; it returns the arm64 disk.
 func newRegistry(t *testing.T) (*registry, []byte) {
-	r := &registry{blobs: map[string][]byte{}, manifests: map[string][]byte{}}
+	r := &registry{blobs: map[string][]byte{}, manifests: map[string][]byte{}, disks: map[string]bool{}}
 	r.Server = httptest.NewServer(http.HandlerFunc(r.serve))
 	t.Cleanup(r.Close)
 	disk := bytes.Repeat([]byte("arm64 appliance disk "), 5000)
@@ -49,6 +50,7 @@ func newRegistry(t *testing.T) (*registry, []byte) {
 	r.blobs[digest(layer)] = layer
 	amdLayer := gz(bytes.Repeat([]byte("amd64 appliance disk "), 5000))
 	r.blobs[digest(amdLayer)] = amdLayer
+	r.disks[digest(layer)], r.disks[digest(amdLayer)] = true, true
 	mk := func(arch string, layerDigest string, size int) string {
 		m, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": mediaManifest, "artifactType": ArtifactType,
 			"config":      map[string]any{"mediaType": "application/vnd.oci.empty.v1+json", "digest": digest([]byte("{}")), "size": 2},
@@ -59,6 +61,13 @@ func newRegistry(t *testing.T) (*registry, []byte) {
 	}
 	amd := mk("amd64", digest(amdLayer), len(amdLayer))
 	arm := mk("arm64", digest(layer), len(layer))
+	for _, d := range []string{amd, arm} { // each manifest's signature, as release.yaml publishes it
+		b := []byte(`{"bundle-for":"` + d + `"}`)
+		r.blobs[digest(b)] = b
+		bm, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": mediaManifest, "artifactType": BundleType,
+			"layers": []map[string]any{{"mediaType": BundleType, "digest": digest(b), "size": len(b)}}})
+		r.manifests[BundleTag(d)] = bm
+	}
 	idx, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": mediaIndex, "manifests": []map[string]any{
 		{"mediaType": mediaManifest, "digest": amd, "size": len(r.manifests[amd]), "platform": map[string]string{"os": "linux", "architecture": "amd64"}},
 		{"mediaType": mediaManifest, "digest": arm, "size": len(r.manifests[arm]), "platform": map[string]string{"os": "linux", "architecture": "arm64"}},
@@ -103,6 +112,10 @@ func (r *registry) serve(w http.ResponseWriter, q *http.Request) {
 			http.NotFound(w, q)
 			return
 		}
+		if !r.disks[strings.TrimPrefix(p, "blobs/")] {
+			w.Write(b)
+			return
+		}
 		r.pulls++
 		if r.tamper { // a well-formed disk, but not the one the manifest names
 			b = gz([]byte("a different disk"))
@@ -121,7 +134,7 @@ func (r *registry) ref(t *testing.T, s string) Ref {
 	return ref
 }
 
-func accept(context.Context, Ref, string) error { return nil }
+func accept(context.Context, Ref, string, []byte) error { return nil }
 
 // TestFetch: the index's image for this architecture is found, verified, downloaded with its
 // digest checked, and decompressed; a second fetch uses the cache.
@@ -129,7 +142,13 @@ func TestFetch(t *testing.T) {
 	r, disk := newRegistry(t)
 	var verified string
 	f := &Fetcher{Insecure: true, Arch: "arm64", Cache: t.TempDir(),
-		Verify: func(_ context.Context, _ Ref, d string) error { verified = d; return nil }}
+		Verify: func(_ context.Context, _ Ref, d string, bundle []byte) error {
+			if string(bundle) != `{"bundle-for":"`+d+`"}` {
+				return errors.New("not this manifest's bundle")
+			}
+			verified = d
+			return nil
+		}}
 	img, err := f.Fetch(context.Background(), r.ref(t, ":3.0.1"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +175,7 @@ func TestFetchRefuses(t *testing.T) {
 	if _, err := f.Fetch(ctx, r.ref(t, ":3.0.1"), nil); !errors.Is(err, ErrNoVerifier) || r.pulls != 0 {
 		t.Errorf("no verifier: %v (%d pulls)", err, r.pulls)
 	}
-	f.Verify = func(context.Context, Ref, string) error { return errors.New("not signed by the project") }
+	f.Verify = func(context.Context, Ref, string, []byte) error { return errors.New("not signed by the project") }
 	if _, err := f.Fetch(ctx, r.ref(t, ":3.0.1"), nil); err == nil || !strings.Contains(err.Error(), "not signed") || r.pulls != 0 {
 		t.Errorf("refused: %v", err)
 	}
@@ -169,6 +188,28 @@ func TestFetchRefuses(t *testing.T) {
 		t.Errorf("left %v", ents)
 	}
 	r.tamper = false
+	// the signature: missing, not a bundle, or not what its digest names
+	pulls := r.pulls
+	amd := mustIndexEntry(t, r, "amd64")
+	saved := r.manifests[BundleTag(amd)]
+	delete(r.manifests, BundleTag(amd))
+	if _, err := f.Fetch(ctx, r.ref(t, ":3.0.1"), nil); err == nil || !strings.Contains(err.Error(), "no signature is published") {
+		t.Errorf("no bundle: %v", err)
+	}
+	r.manifests[BundleTag(amd)] = []byte(strings.Replace(string(saved), BundleType+`","layers"`, `application/x-other","layers"`, 1))
+	if _, err := f.Fetch(ctx, r.ref(t, ":3.0.1"), nil); err == nil || !strings.Contains(err.Error(), "not a Sigstore bundle") {
+		t.Errorf("not a bundle: %v", err)
+	}
+	var bm manifest
+	json.Unmarshal(saved, &bm)
+	r.blobs[bm.Layers[0].Digest] = []byte(`{"bundle-for":"something else"}`)
+	r.manifests[BundleTag(amd)] = saved
+	if _, err := f.Fetch(ctx, r.ref(t, ":3.0.1"), nil); err == nil || !strings.Contains(err.Error(), "does not match its digest") {
+		t.Errorf("a changed bundle: %v", err)
+	}
+	if r.pulls != pulls {
+		t.Errorf("a disk was downloaded before its signature was accepted (%d)", r.pulls-pulls)
+	}
 	f.Arch = "riscv64"
 	if _, err := f.Fetch(ctx, r.ref(t, ":3.0.1"), nil); err == nil || !strings.Contains(err.Error(), "no appliance image for") {
 		t.Errorf("an unknown architecture: %v", err)
@@ -232,4 +273,12 @@ func mustIndexEntry(t *testing.T, r *registry, arch string) string {
 	}
 	t.Fatalf("no %s in the index", arch)
 	return ""
+}
+
+// TestBundleTag: the tag release.yaml pushes a signature under (${digest/:/-}.sigstore).
+func TestBundleTag(t *testing.T) {
+	d := "sha256:" + strings.Repeat("ab", 32)
+	if got := BundleTag(d); got != "sha256-"+strings.Repeat("ab", 32)+".sigstore" {
+		t.Errorf("%s", got)
+	}
 }

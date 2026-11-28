@@ -37,6 +37,9 @@ const (
 	DiskLayer = "application/vnd.samaritanark.sandbox.appliance.disk.raw.v1+gzip"
 	// VersionAnnotation carries the image's IMAGE_VERSION.
 	VersionAnnotation = "org.opencontainers.image.version"
+	// BundleType is a Sigstore bundle, published as an artifact of its own under the tag
+	// BundleTag(manifest digest).
+	BundleType = "application/vnd.dev.sigstore.bundle.v0.3+json"
 
 	mediaIndex    = "application/vnd.oci.image.index.v1+json"
 	mediaManifest = "application/vnd.oci.image.manifest.v1+json"
@@ -48,6 +51,7 @@ const DefaultRepository = "ghcr.io/samaritanark/agent-sandboxes-image"
 const (
 	maxManifest = 1 << 20  // an index or manifest
 	maxToken    = 64 << 10 // a token response
+	maxBundle   = 1 << 20  // a Sigstore bundle
 	// MaxDisk bounds the decompressed disk.
 	MaxDisk = 64 << 30
 )
@@ -103,9 +107,16 @@ func (r Ref) String() string {
 	return r.Registry + "/" + r.Repository + ":" + r.Tag
 }
 
-// Verifier accepts or refuses the artifact whose manifest has the given digest (the signature
-// check against the project's pinned identity). nil refuses everything.
-type Verifier func(ctx context.Context, ref Ref, manifestDigest string) error
+// Verifier accepts or refuses the artifact whose manifest has the given digest, given the
+// Sigstore bundle published for it (the signature check against the project's pinned identity).
+// nil refuses everything.
+type Verifier func(ctx context.Context, ref Ref, manifestDigest string, bundle []byte) error
+
+// BundleTag is the tag a manifest's signature bundle is published under (release.yaml):
+// "sha256-<hex>.sigstore".
+func BundleTag(manifestDigest string) string {
+	return strings.Replace(manifestDigest, ":", "-", 1) + ".sigstore"
+}
 
 // ErrNoVerifier is Fetch's answer while no signature verification exists.
 var ErrNoVerifier = errors.New("images from a registry cannot be verified yet (signed releases are not published); use a development image with --dev-image")
@@ -342,7 +353,11 @@ func (f *Fetcher) Fetch(ctx context.Context, ref Ref, out io.Writer) (Image, err
 	if f.Verify == nil {
 		return Image{}, ErrNoVerifier
 	}
-	if err := f.Verify(ctx, ref, md); err != nil {
+	bundle, err := f.bundle(ctx, ref, md)
+	if err != nil {
+		return Image{}, fmt.Errorf("%s: its signature: %w", ref, err)
+	}
+	if err := f.Verify(ctx, ref, md, bundle); err != nil {
 		return Image{}, fmt.Errorf("%s: the signature check refused it: %w", ref, err)
 	}
 	version := m.Annotations[VersionAnnotation]
@@ -398,4 +413,30 @@ func (f *Fetcher) Fetch(ctx context.Context, ref Ref, out io.Writer) (Image, err
 		return Image{}, err
 	}
 	return Image{Path: disk, Version: version, Digest: md}, nil
+}
+
+// bundle fetches the Sigstore bundle published for the manifest md: an artifact under
+// BundleTag(md) whose one layer is the bundle, checked against its digest.
+func (f *Fetcher) bundle(ctx context.Context, r Ref, md string) ([]byte, error) {
+	m, _, err := f.fetchManifest(ctx, r, BundleTag(md), "")
+	if err != nil {
+		return nil, fmt.Errorf("no signature is published for it: %w", err)
+	}
+	if m.ArtifactType != BundleType || len(m.Layers) != 1 || m.Layers[0].MediaType != BundleType ||
+		!digestRE.MatchString(m.Layers[0].Digest) || m.Layers[0].Size > maxBundle {
+		return nil, errors.New("what is published as its signature is not a Sigstore bundle")
+	}
+	resp, err := f.get(ctx, r, f.url(r, "blobs", m.Layers[0].Digest), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBundle+1))
+	if err != nil {
+		return nil, err
+	}
+	if sum := sha256.Sum256(b); len(b) > maxBundle || "sha256:"+hex.EncodeToString(sum[:]) != m.Layers[0].Digest {
+		return nil, errors.New("the signature bundle does not match its digest")
+	}
+	return b, nil
 }

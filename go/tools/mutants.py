@@ -1976,9 +1976,9 @@ m("internal/host/netd/handoff.go", '\tcase <-h.done:\n\t\treturn false', '\tcase
 m("internal/host/netd/handoff.go", '\tcase <-h.done:\n\t\treturn nil, net.ErrClosed', '\tcase <-h.done:\n\t\treturn nil, nil', "TestHandoff", pkg="host/netd")
 # the appliance image from a registry
 IF = "internal/host/imagefetch/imagefetch.go"
-R_IF = "TestFetch|TestFetchRefuses|TestParseRef|TestSplitParams"
+R_IF = "TestFetch|TestFetchRefuses|TestParseRef|TestSplitParams|TestBundleTag"
 m(IF, '\tif f.Verify == nil {\n\t\treturn Image{}, ErrNoVerifier', '\tif false {\n\t\treturn Image{}, ErrNoVerifier', R_IF, pkg="host/imagefetch")
-m(IF, '\tif err := f.Verify(ctx, ref, md); err != nil {', '\tif err := f.Verify(ctx, ref, md); false && err != nil {', R_IF, pkg="host/imagefetch")
+m(IF, '\tif err := f.Verify(ctx, ref, md, bundle); err != nil {', '\tif err := f.Verify(ctx, ref, md, bundle); false && err != nil {', R_IF, pkg="host/imagefetch")
 m(IF, '\tif got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != layer.Digest {', '\tif got := "sha256:" + hex.EncodeToString(h.Sum(nil)); false && got != layer.Digest {', R_IF, pkg="host/imagefetch")
 m(IF, '\tif want != "" && got != want {', '\tif false && got != want {', R_IF, pkg="host/imagefetch")
 m(IF, 'e.Platform.Architecture == f.Arch &&', 'e.Platform.Architecture != "" &&', R_IF, pkg="host/imagefetch")
@@ -1991,3 +1991,16 @@ m(IF, '\t\t} else {\n\t\t\treturn r, fmt.Errorf("%q: give a version tag or a dig
 m(IF, '\tif f.Arch != "amd64" && f.Arch != "arm64" {', '\tif f.Arch == "" {', R_IF, pkg="host/imagefetch")
 m(IF, '\tif st, err := os.Stat(disk); err == nil && st.Mode().IsRegular() {', '\tif false {', R_IF, pkg="host/imagefetch")
 m(IF, '\t\tcase c == \',\' && !quoted:', '\t\tcase c == \',\':', R_IF, pkg="host/imagefetch")
+m(IF, '\tif m.ArtifactType != BundleType || len(m.Layers) != 1 || m.Layers[0].MediaType != BundleType ||', '\tif len(m.Layers) != 1 || m.Layers[0].MediaType != BundleType ||', R_IF, pkg="host/imagefetch")
+m(IF, 'len(b) > maxBundle || "sha256:"+hex.EncodeToString(sum[:]) != m.Layers[0].Digest {', 'len(b) > maxBundle {', R_IF, pkg="host/imagefetch")
+m(IF, '\tbundle, err := f.bundle(ctx, ref, md)\n\tif err != nil {', '\tbundle, err := f.bundle(ctx, ref, md)\n\tif false {', R_IF, pkg="host/imagefetch")
+m(IF, 'return strings.Replace(manifestDigest, ":", "-", 1) + ".sigstore"', 'return manifestDigest + ".sigstore"', R_IF, pkg="host/imagefetch")
+# the signature check
+IS = "internal/host/imagesig/imagesig.go"
+R_IS = "TestVerify|TestVerifyBundleJSON|TestReleaseIdentity"
+m(IS, 'verify.WithArtifactDigest("sha256", raw)', 'verify.WithoutArtifactUnsafe()', R_IS, pkg="host/imagesig")
+m(IS, 'verify.NewShortCertificateIdentity(id.Issuer, "", "", id.SANRegex)', 'verify.NewShortCertificateIdentity(id.Issuer, "", "", ".*")', R_IS, pkg="host/imagesig")
+m(IS, 'verify.NewShortCertificateIdentity(id.Issuer, "", "", id.SANRegex)', 'verify.NewShortCertificateIdentity("", ".*", "", id.SANRegex)', R_IS, pkg="host/imagesig")
+m(IS, r'`^https://github\.com/samaritanark/agent-sandboxes/\.github/workflows/release\.yaml@refs/heads/master$`', r'`https://github\.com/samaritanark/agent-sandboxes/\.github/workflows/release\.yaml@refs/heads/master`', R_IS, pkg="host/imagesig")
+m(IS, '\tif !ok || err != nil || len(raw) != 32 {', '\tif err != nil {', R_IS, pkg="host/imagesig")
+m(IS, '\tif id.Issuer == "" || id.SANRegex == "" {', '\tif false {', R_IS, pkg="host/imagesig", equivalent="sigstore-go refuses an empty certificate identity itself; this check states it first")
