@@ -37,7 +37,12 @@ func TestFrames(t *testing.T) {
 			t.Errorf("wrote a frame of %d bytes", len(f))
 		}
 	}
-	for name, in := range map[string][]byte{"zero length": {0, 0}, "too long": {0xff, 0xff, 1}, "cut off": {5, 0, 1, 2}} {
+	// a frame past MaxFrame is refused even when the caller's buffer would hold it
+	big := append([]byte{byte((MaxFrame + 1) & 0xff), byte((MaxFrame + 1) >> 8)}, make([]byte, MaxFrame+1)...)
+	if _, err := ReadFrame(bytes.NewReader(big), make([]byte, 2*MaxFrame)); !errors.Is(err, ErrFrame) {
+		t.Errorf("an oversized frame with room for it: %v", err)
+	}
+	for name, in := range map[string][]byte{"zero length": {0, 0}, "too long": {0xff, 0xff, 1}, "cut off": {5, 0, 1, 2}, "header only": {5, 0}} {
 		if _, err := ReadFrame(bytes.NewReader(in), buf); err == nil || err == io.EOF {
 			t.Errorf("%s: %v", name, err)
 		}

@@ -194,9 +194,13 @@ func TestStatus(t *testing.T) {
 	if st, err := d.Status(context.Background()); st != driver.Broken || err == nil {
 		t.Errorf("Hyper-V unreachable: %v %v", st, err)
 	}
-	os.WriteFile(filepath.Join(d.StateDir, Kind, vmConfig), []byte(`{"name":"x; Remove-Item C:\\","id":"y","cpus":1,"memoryMiB":512}`), 0o600)
-	if st, _ := d.Status(context.Background()); st != driver.Broken {
-		t.Errorf("a damaged vm.json: %v", st)
+	f.fail, f.state = "", "Running" // so only the damage can make it broken
+	for _, bad := range []string{`{"name":"x; Remove-Item C:\\","id":"0a1b2c3d-0000-4000-8000-00000000abcd","cpus":1,"memoryMiB":512}`,
+		`{"name":"sandbox-0123456789ab","id":"y","cpus":1,"memoryMiB":512}`} {
+		os.WriteFile(filepath.Join(d.StateDir, Kind, vmConfig), []byte(bad), 0o600)
+		if st, _ := d.Status(context.Background()); st != driver.Broken {
+			t.Errorf("a damaged vm.json (%s): %v", bad, st)
+		}
 	}
 }
 
