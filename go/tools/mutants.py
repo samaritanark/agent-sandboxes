@@ -1974,3 +1974,20 @@ m("internal/host/hyperv/proc.go", '[Console]::Error.WriteLine($_.Exception.Messa
 m("internal/host/sshx/sshx.go", '"USERPROFILE", "ProgramData", "TMPDIR"', '"USERPROFILE", "TMPDIR"', "TestMinimalEnv", pkg="host/sshx")
 m("internal/host/netd/handoff.go", '\tcase <-h.done:\n\t\treturn false', '\tcase <-h.done:\n\t\treturn true', "TestHandoff", pkg="host/netd")
 m("internal/host/netd/handoff.go", '\tcase <-h.done:\n\t\treturn nil, net.ErrClosed', '\tcase <-h.done:\n\t\treturn nil, nil', "TestHandoff", pkg="host/netd")
+# the appliance image from a registry
+IF = "internal/host/imagefetch/imagefetch.go"
+R_IF = "TestFetch|TestFetchRefuses|TestParseRef|TestSplitParams"
+m(IF, '\tif f.Verify == nil {\n\t\treturn Image{}, ErrNoVerifier', '\tif false {\n\t\treturn Image{}, ErrNoVerifier', R_IF, pkg="host/imagefetch")
+m(IF, '\tif err := f.Verify(ctx, ref, md); err != nil {', '\tif err := f.Verify(ctx, ref, md); false && err != nil {', R_IF, pkg="host/imagefetch")
+m(IF, '\tif got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != layer.Digest {', '\tif got := "sha256:" + hex.EncodeToString(h.Sum(nil)); false && got != layer.Digest {', R_IF, pkg="host/imagefetch")
+m(IF, '\tif want != "" && got != want {', '\tif false && got != want {', R_IF, pkg="host/imagefetch")
+m(IF, 'e.Platform.Architecture == f.Arch &&', 'e.Platform.Architecture != "" &&', R_IF, pkg="host/imagefetch")
+m(IF, '\tif m.ArtifactType != ArtifactType || len(m.Layers) != 1 ||', '\tif len(m.Layers) != 1 ||', R_IF, pkg="host/imagefetch")
+m(IF, '!(realm.Scheme == "https" || f.Insecure && realm.Scheme == "http")', '!(realm.Scheme == "https" || realm.Scheme == "http")', R_IF, pkg="host/imagefetch")
+m(IF, '\tif !strings.EqualFold(scheme, "Bearer") {', '\tif false {', R_IF, pkg="host/imagefetch")
+m(IF, '\tq.Set("scope", "repository:"+r.Repository+":pull")', '\tq.Set("scope", p["scope"])', R_IF, pkg="host/imagefetch")
+m(IF, '\tif !ok || !hostRE.MatchString(host) || !strings.ContainsAny(host, ".:") {', '\tif !ok || !hostRE.MatchString(host) {', R_IF, pkg="host/imagefetch")
+m(IF, '\t\t} else {\n\t\t\treturn r, fmt.Errorf("%q: give a version tag or a digest", s)\n\t\t}', '\t\t}', R_IF, pkg="host/imagefetch")
+m(IF, '\tif f.Arch != "amd64" && f.Arch != "arm64" {', '\tif f.Arch == "" {', R_IF, pkg="host/imagefetch")
+m(IF, '\tif st, err := os.Stat(disk); err == nil && st.Mode().IsRegular() {', '\tif false {', R_IF, pkg="host/imagefetch")
+m(IF, '\t\tcase c == \',\' && !quoted:', '\t\tcase c == \',\':', R_IF, pkg="host/imagefetch")

@@ -95,12 +95,14 @@ var allowed = map[string][]string{
 	"host/seedimg":    {},
 	"host/netdvm":     {"host/driver", "host/hostbin", "host/netd", "host/seedimg", "host/sizing"},
 	// the Windows driver (spike S3) and its link's protocol, which the guest's forwarder shares
-	"host/hyperv":    {"host/driver", "host/hvlink", "host/netd", "host/seedimg", "host/sizing"},
-	"host/hvlink":    {},
-	"host/sshx":      {"host/driver"},
-	"host/gitref":    {},
-	"host/proxycert": {},
-	"host/brokerkey": {"brokerseal"},
+	"host/hyperv": {"host/driver", "host/hvlink", "host/netd", "host/seedimg", "host/sizing"},
+	"host/hvlink": {},
+	// the appliance image from an OCI registry (5.3.2): standard library only
+	"host/imagefetch": {},
+	"host/sshx":       {"host/driver"},
+	"host/gitref":     {},
+	"host/proxycert":  {},
+	"host/brokerkey":  {"brokerseal"},
 }
 
 // hostSafe is every internal package the host binary may depend on, directly or not (5.1.1).
