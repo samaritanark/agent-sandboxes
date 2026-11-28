@@ -22,6 +22,8 @@ agents (the spike explains why), though WSL is a convenient place to build the i
   with Hyper-V (a registry key under HKLM). Day to day, your account needs to be an
   administrator or in the **Hyper-V Administrators** group.
 - Windows' OpenSSH client (`C:\Windows\System32\OpenSSH\ssh.exe`, installed by default).
+- [Git for Windows](https://git-scm.com/download/win) on your PATH: the sync of your
+  repositories reads their git configuration with it.
 - At least 4 CPUs and 8 GiB of memory to give the VM. The defaults take the host's CPUs less 2
   and its memory less 6 GiB; on a machine you also use for other things, pass smaller values.
 

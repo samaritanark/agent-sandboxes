@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -38,7 +39,8 @@ func TestLargeFiles(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(vmdir, "bin/tool")); !bytes.Equal(got, want) || sorted(rep.ToVM) != "bin/tool" {
 		t.Fatalf("not sent whole: %d bytes, %+v", len(got), rep)
 	}
-	if st, _ := os.Stat(filepath.Join(vmdir, "bin/tool")); st.Mode()&0o111 == 0 {
+	// (the test's VM side is a directory on the host; Windows' file system has no executable bit)
+	if st, _ := os.Stat(filepath.Join(vmdir, "bin/tool")); runtime.GOOS != "windows" && st.Mode()&0o111 == 0 {
 		t.Error("lost its executable bit")
 	}
 	if left, _ := filepath.Glob(filepath.Join(vmdir, "bin", ".sandbox-sync-*")); len(left) != 0 {
