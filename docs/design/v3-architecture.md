@@ -2002,6 +2002,13 @@ can run in parallel:
 - **Exit (for a Windows release):** the full capability probe (§5.2.3) passes
   on Windows 11 Pro and Enterprise, on Intel and AMD hardware, with VBS
   enabled, including at least one managed machine.
+- **Result (2026-11-28, [S3.md](spikes/S3.md)):** on a personal Windows 11 Pro machine
+  (Intel, VBS on, Memory Integrity off), the appliance boots under Hyper-V with nested KVM and
+  Kata runs; a direct Hyper-V driver (`go/internal/host/hyperv`) with no network adapter, whose
+  only network is netd over a Hyper-V socket, passes the capability probe except the broker key
+  (not reachable from the SSH logon used). WSL2 was rejected: its root reaches the Windows
+  drive. The exit criteria above (AMD, Enterprise, VBS with Memory Integrity, a managed machine)
+  still stand.
 - **Fallback:** direct Hyper-V driver; track Lima HCS as F2. If no
   hardware-isolated backend works, there is no software fallback (D-04);
   Windows stays on v2 (OQ-13).

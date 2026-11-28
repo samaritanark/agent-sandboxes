@@ -7,7 +7,7 @@ v3 runs every agent in a microVM (or a gVisor sandbox, if you choose; see
 the **appliance VM**. Nothing of your machine is mounted into that VM: your
 repositories are synced into it, your settings are copied in, and logs are
 pulled back, each by the `sandbox` binary on your machine over SSH. v3 runs on
-macOS and Linux; Windows follows in a later release. The full design is
+macOS, Linux, and Windows (Hyper-V). The full design is
 [docs/design/v3-architecture.md](../design/v3-architecture.md).
 
 ```

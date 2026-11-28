@@ -48,7 +48,8 @@ as the operator.
 
 ## Quick start
 
-macOS 15+ on Apple M3 or later, and Linux with KVM. Windows is not available in v3 yet.
+macOS 15+ on Apple M3 or later, Linux with KVM, and Windows 11 Pro or Enterprise with Hyper-V
+(new; see [Windows](docs/how-to/platforms/windows.md)).
 The full walkthrough is [Your first session](docs/tutorials/first-session.md);
 installing is covered in [Installing](docs/how-to/installing.md).
 

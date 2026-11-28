@@ -21,8 +21,8 @@ a v2 install over.
 - At least 4 CPUs and 8 GiB of memory to give the VM, and 60 GiB of disk.
 - Go 1.27 to build the host binary.
 
-Windows is not available in v3 yet. See
-[Platform requirements](../reference/platform-requirements.md).
+- **Windows 11 Pro or Enterprise on x86_64** with Hyper-V turned on; see
+  [Windows](platforms/windows.md) for what differs there.
 
 ## 2. Build the host binary
 

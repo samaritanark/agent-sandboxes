@@ -36,7 +36,7 @@ the operator.
 - [Update the sandbox](how-to/updating-the-cli.md)
 - [Run the tests](how-to/running-tests.md)
 - [Uninstall](how-to/uninstalling.md)
-- [Windows](how-to/platforms/windows.md) (not available in v3 yet)
+- [Windows](how-to/platforms/windows.md) (Hyper-V; new)
 
 ## Reference: look it up
 

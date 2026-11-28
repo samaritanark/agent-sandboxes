@@ -21,11 +21,11 @@ sandbox install --dev-image <PATH> [OPTIONS]
   --vm-cpus <N>             default: host CPUs less 2, at least 4
   --vm-memory <GiB>         default: host memory less 6 GiB, at least 8
   --vm-disk <GiB>           state disk, default 60
-  --driver <vfkit|qemu|lima>
-                            vfkit (macOS) and qemu (Linux) are the defaults;
-                            their only network is sandbox netd, which keeps the
-                            VM from reaching this machine. lima cannot block
-                            your LAN address
+  --driver <vfkit|qemu|hyperv|lima>
+                            vfkit (macOS), qemu (Linux), and hyperv (Windows)
+                            are the defaults; their only network is sandbox
+                            netd, which keeps the VM from reaching this machine.
+                            lima cannot block your LAN address
   --vfkit <PATH> | --qemu <PATH> | --limactl <PATH>
                             the hypervisor binary to use (default: on PATH)
   --skip-v2-migration       do not look for a v2 install to carry over

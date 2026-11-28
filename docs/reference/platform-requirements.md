@@ -16,7 +16,9 @@ home directory and the repositories you launch must not be in the VM's own syste
 (`/var`, `/usr`, `/etc`, `/tmp`, ...): the VM mirrors their paths. Homes in `/var/home/<user>`
 (Fedora Atomic and its kin) are the exception and work.
 
-**Windows**: not available in v3 yet. See [Windows](../how-to/platforms/windows.md).
+**Windows**: Windows 11 Pro or Enterprise on x86_64 with Hyper-V turned on, for the `hyperv`
+driver; the first install runs from an administrator terminal. Tested on one Intel machine so
+far. See [Windows](../how-to/platforms/windows.md).
 
 **The VM**: at least 4 CPUs and 8 GiB of memory (defaults: the host's CPUs less
 2, its memory less 6 GiB), and a 60 GiB disk by default. Everything else (Kata,
