@@ -80,8 +80,13 @@ func sumLine(sum, name string) string {
 // no baseline at all), and with a trailing slash on the workspace path the .git/objects pattern
 // never matched. With WorkspaceHashPruneBelowRoot both apply to what is under the root, however
 // its path is spelled.
+//
+// With WorkspaceRootLinkFollowed a workspace path that is a link to a directory (v3's repository
+// path in the VM, a link to its workspace copy) is followed, and its files keep the link's path.
 func HashWorkspace(ws string, prune []string) []string {
 	fixed := deviation.Fixed(deviation.WorkspaceHashPruneBelowRoot)
+	// the root alone is followed: below it the link is a path component, which the system follows
+	followRoot := deviation.Fixed(deviation.WorkspaceRootLinkFollowed)
 	objects := ws + "/.git/objects"
 	pruned := func(path string, root bool) bool {
 		if fixed {
@@ -109,6 +114,9 @@ func HashWorkspace(ws string, prune []string) []string {
 	var walk func(path string, root bool)
 	walk = func(path string, root bool) {
 		st, err := os.Lstat(path)
+		if root && followRoot {
+			st, err = os.Stat(path)
+		}
 		if err != nil || pruned(path, root) {
 			return
 		}

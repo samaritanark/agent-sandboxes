@@ -1931,3 +1931,5 @@ m("internal/cli/runlaunch.go", 'audit.RecordEndReason(rec.LogDir, "declined", "d
 m("internal/cli/runlaunch.go", 'err == nil && h > 0 && h < 1000 {', 'err == nil && h > 1 && h < 1000 {', "TestLaunchWarningPause", pkg="cli")
 m("internal/host/app/kube.go", '\t\tfmt.Fprintln(a.env.Stderr, "WARN:   substitute (docs/how-to/tier3-infra-credentials.md).")\n\t\ta.warned++', '\t\tfmt.Fprintln(a.env.Stderr, "WARN:   substitute (docs/how-to/tier3-infra-credentials.md).")', "TestRunKubeconfigs", pkg="host/app")
 m("internal/host/app/app.go", '\t\tif a.warned > 0 {\n\t\t\textra = append(extra, fmt.Sprintf("%s=%d", HostWarningsEnv, a.warned))', '\t\tif a.warned > 9 {\n\t\t\textra = append(extra, fmt.Sprintf("%s=%d", HostWarningsEnv, a.warned))', "TestRunKubeconfigs", pkg="host/app")
+m("internal/workspace/baseline.go", '\t\tif root && followRoot {', '\t\tif false {', "TestFixWorkspaceRootLinkFollowed", pkg="workspace")
+m("internal/workspace/baseline.go", 'followRoot := deviation.Fixed(deviation.WorkspaceRootLinkFollowed)', 'followRoot := true', "TestFixWorkspaceRootLinkFollowed|TestBaselineGolden", pkg="workspace")

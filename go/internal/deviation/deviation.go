@@ -125,6 +125,12 @@ const (
 	// always followed the count ("Workspace diff: 2" then "0 line(s) changed."). The count is
 	// now printed once.
 	DiffCountOnce ID = "diff-count-once"
+	// WorkspaceRootLinkFollowed: the baseline's find did not follow a workspace path that is a
+	// symbolic link. v2 never had one; in v3 the repository's path in the sandbox VM is a link
+	// to its workspace copy, so every session's baseline and diff came out empty ("Baseline: 0
+	// files", "0 line(s) changed") whatever the agent did. The root is now followed, as find -H
+	// does, and the files keep the repository's path; links below it are still not followed.
+	WorkspaceRootLinkFollowed ID = "workspace-root-link-followed"
 	// MaskMismatchNoGVisor: check_masking_paths refused a mask of the wrong type saying it "would
 	// crash gVisor at container start". v3 runs no gVisor and keeps the refusal as policy, so the
 	// message says the mask would not cover the path.

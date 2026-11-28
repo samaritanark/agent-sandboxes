@@ -70,3 +70,39 @@ func TestFixDiffCountOnce(t *testing.T) {
 		t.Errorf("fixed: %q", got)
 	}
 }
+
+// TestFixWorkspaceRootLinkFollowed: v3's repository path in the VM is a link to its workspace
+// copy. The bash's find hashed nothing through it; the fix follows the root (only), and the
+// files keep the link's path, so the diff names the repository's files.
+func TestFixWorkspaceRootLinkFollowed(t *testing.T) {
+	dir := t.TempDir()
+	copyDir, repo := dir+"/workspaces/abc", dir+"/home/code/repo"
+	os.MkdirAll(copyDir+"/sub", 0o755)
+	os.MkdirAll(dir+"/home/code", 0o755)
+	os.MkdirAll(dir+"/elsewhere", 0o755)
+	os.WriteFile(copyDir+"/a.txt", []byte("a"), 0o644)
+	os.WriteFile(copyDir+"/sub/b.txt", []byte("b"), 0o644)
+	os.WriteFile(dir+"/elsewhere/x", []byte("x"), 0o644)
+	os.Symlink(dir+"/elsewhere", copyDir+"/inner-link")
+	os.Symlink(copyDir, repo)
+	if n := len(HashWorkspace(repo, nil)); n != 0 {
+		t.Fatalf("legacy: %d files; the bash's find did not follow the root", n)
+	}
+	defer deviation.Force(deviation.WorkspaceRootLinkFollowed)()
+	got := HashWorkspace(repo, nil)
+	if j := strings.Join(got, "\n"); len(got) != 2 || !strings.Contains(j, "  "+repo+"/a.txt") || !strings.Contains(j, "  "+repo+"/sub/b.txt") {
+		t.Errorf("fixed: %q", got)
+	}
+	// a change through the link is a change in the diff
+	log := t.TempDir()
+	CaptureBaseline(log, []string{repo}, nil)
+	os.WriteFile(copyDir+"/a.txt", []byte("changed"), 0o644)
+	os.WriteFile(copyDir+"/new.txt", []byte("n"), 0o644)
+	defer deviation.Force(deviation.DiffCountOnce)()
+	if d := CaptureDiff(log, []string{repo}, nil); strings.Join(d, "|") != "  Workspace diff: 3 line(s) changed." {
+		t.Errorf("diff: %q", d)
+	}
+	if b, _ := os.ReadFile(log + "/files.log"); !strings.Contains(string(b), repo+"/new.txt") || strings.Contains(string(b), copyDir) {
+		t.Errorf("files.log names the copy, not the repository:\n%s", b)
+	}
+}
