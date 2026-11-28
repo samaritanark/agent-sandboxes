@@ -294,3 +294,15 @@ func TestPinConcurrent(t *testing.T) {
 		t.Errorf("temporary files left: %v", left)
 	}
 }
+
+// TestMinimalEnv: ssh gets what it needs to run, including Windows' ProgramData (without it,
+// Windows' OpenSSH exits 255 with no message), and nothing that could steer it, such as an agent.
+func TestMinimalEnv(t *testing.T) {
+	t.Setenv("ProgramData", `C:\ProgramData`)
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent")
+	t.Setenv("PATH", "/usr/bin")
+	env := strings.Join(minimalEnv(), "\n")
+	if !strings.Contains(env, `ProgramData=C:\ProgramData`) || !strings.Contains(env, "PATH=/usr/bin") || strings.Contains(env, "SSH_AUTH_SOCK") {
+		t.Errorf("%s", env)
+	}
+}

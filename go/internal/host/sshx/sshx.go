@@ -176,7 +176,8 @@ func (c *Client) command(ctx context.Context, ep driver.SSHEndpoint, argv []stri
 }
 
 func minimalEnv() []string {
-	keep := []string{"HOME", "USER", "LOGNAME", "PATH", "TERM", "SystemRoot", "USERPROFILE", "TMPDIR", "TMP", "TEMP"}
+	// Windows' OpenSSH exits 255, silently, without ProgramData (where it keeps its own state).
+	keep := []string{"HOME", "USER", "LOGNAME", "PATH", "TERM", "SystemRoot", "USERPROFILE", "ProgramData", "TMPDIR", "TMP", "TEMP"}
 	var env []string
 	for _, k := range keep {
 		if v, ok := os.LookupEnv(k); ok {
