@@ -1,0 +1,24 @@
+[Unit]
+Description=The sandbox VM's network link to sandbox netd over a Hyper-V socket
+Documentation=file:///usr/lib/sandbox/bin/sandbox-hvlink
+# Under Hyper-V the VM has no network adapter: this link is its only network (design 5.2.2). Under
+# vfkit and qemu the link is a virtio NIC and this unit does not run.
+ConditionVirtualization=microsoft
+# An early-boot unit, like a NIC: up before network-pre.target, so cloud-init's network stage
+# (ordered before sysinit.target) finds the link. With the default dependencies (after
+# basic.target) the ordering made a cycle that systemd broke by dropping cloud-init.service, and
+# conditions do not take part in ordering, so the cycle came on every hypervisor.
+DefaultDependencies=no
+After=systemd-modules-load.service systemd-udevd.service
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+ExecStartPre=-/usr/sbin/modprobe hv_sock
+ExecStart=/usr/lib/sandbox/bin/sandbox-hvlink
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=sysinit.target

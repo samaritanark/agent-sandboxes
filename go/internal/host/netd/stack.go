@@ -40,6 +40,9 @@ type Stack struct {
 	Policy   Policy
 	GuestMAC string
 	Log      *log.Logger
+	// Protocol is the link's framing: vfkit's datagrams (one frame per message, the vfkit and
+	// qemu socket pair) when empty, or a stream protocol (hyperkit for the Hyper-V socket).
+	Protocol types.Protocol
 
 	limiter refusalLog
 }
@@ -121,7 +124,11 @@ func (s *Stack) Serve(ctx context.Context, link net.Conn, ssh net.Listener) erro
 	go dh.Serve()
 
 	go s.forwardSSH(ctx, st, ssh)
-	return sw.Accept(ctx, link, types.VfkitProtocol)
+	proto := s.Protocol
+	if proto == "" {
+		proto = types.VfkitProtocol
+	}
+	return sw.Accept(ctx, link, proto)
 }
 
 // dialer re-checks the address it actually connects to, so nothing between the decision and the

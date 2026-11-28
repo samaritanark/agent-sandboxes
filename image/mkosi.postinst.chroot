@@ -35,6 +35,9 @@ for k in /boot/vmlinuz-* /usr/lib/modules/*/vmlinuz; do
 done
 # The state disk (the VM's second disk) holds everything sandbox upgrade keeps (usr/lib/sandbox/state-disk).
 systemctl enable sandbox-state.service
+# Under Hyper-V the VM's only network is sandbox-hvlink's link to netd (the unit's condition keeps
+# it from running under vfkit and qemu).
+systemctl enable sandbox-hvlink.service
 # containerd (from build.sh's runtime tree) drives the Kata microVMs; buildkit starts on demand.
 systemctl enable containerd.service
 # sandboxd supervises the sessions; members of the sandbox group (the policy CLI's user) may use

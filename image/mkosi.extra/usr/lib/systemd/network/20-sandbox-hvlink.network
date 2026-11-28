@@ -1,0 +1,11 @@
+# The sandbox VM's network under Hyper-V (go/internal/host/hvlink): sandbox-hvlink's TAP interface,
+# whose other end is sandbox netd on the host. netd's DHCP leases the guest address to this MAC.
+[Match]
+Name=sbxlink0
+
+[Link]
+MACAddress=02:73:62:78:00:02
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no

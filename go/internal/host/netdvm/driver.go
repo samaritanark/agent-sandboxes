@@ -209,8 +209,7 @@ func (d *Driver) Status(context.Context) (driver.State, error) {
 }
 
 var (
-	macRE      = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
-	hostnameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	macRE = regexp.MustCompile(`^[0-9a-f]{2}(:[0-9a-f]{2}){5}$`)
 )
 
 // isRawGPT reports whether p is a raw disk with a GPT header, the format both hypervisors boot.
@@ -282,33 +281,9 @@ func copySparse(dst, src string) error {
 	return out.Close()
 }
 
-// seedFiles renders the cloud-init NoCloud seed: user-data writes the seed file (driver.SeedEnv)
-// root-owned and 0600 on first boot, as Lima's data provision does.
+// seedFiles renders the cloud-init NoCloud seed (driver.NoCloud).
 func seedFiles(seed driver.SeedConfig, instanceID string) (user, meta []byte, err error) {
-	env, err := driver.SeedEnv(seed)
-	if err != nil {
-		return nil, nil, err
-	}
-	host := seed.Hostname
-	if host == "" {
-		host = "sandbox"
-	}
-	if !hostnameRE.MatchString(host) {
-		return nil, nil, fmt.Errorf("invalid hostname %q", host)
-	}
-	// JSON is YAML, so every value is quoted and no seed value can change the document's shape.
-	doc, err := json.Marshal(map[string]interface{}{
-		"write_files": []map[string]string{{
-			"path": "/etc/sandbox/seed.env", "owner": "root:root", "permissions": "0600", "content": env,
-		}},
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-	user = append([]byte("#cloud-config\n"), doc...)
-	user = append(user, '\n')
-	meta = []byte("instance-id: " + instanceID + "\nlocal-hostname: " + host + "\n")
-	return user, meta, nil
+	return driver.NoCloud(seed, instanceID)
 }
 
 func randomMAC() (string, error) {

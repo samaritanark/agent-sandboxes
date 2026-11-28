@@ -2,9 +2,13 @@ package driver
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+var hostnameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // The keys of the guest's seed file, /etc/sandbox/seed.env (design 5.3.3), which the appliance
 // image reads before sshd starts. It holds KEY=VALUE lines; multi-line values are base64.
@@ -57,4 +61,34 @@ func SeedEnv(seed SeedConfig) (string, error) {
 		env.WriteString(kv[0] + "=" + kv[1] + "\n")
 	}
 	return env.String(), nil
+}
+
+// NoCloud renders the cloud-init NoCloud seed every driver delivers: user-data writes the seed
+// file (SeedEnv)
+// root-owned and 0600 on first boot, as Lima's data provision does.
+func NoCloud(seed SeedConfig, instanceID string) (user, meta []byte, err error) {
+	env, err := SeedEnv(seed)
+	if err != nil {
+		return nil, nil, err
+	}
+	host := seed.Hostname
+	if host == "" {
+		host = "sandbox"
+	}
+	if !hostnameRE.MatchString(host) {
+		return nil, nil, fmt.Errorf("invalid hostname %q", host)
+	}
+	// JSON is YAML, so every value is quoted and no seed value can change the document's shape.
+	doc, err := json.Marshal(map[string]interface{}{
+		"write_files": []map[string]string{{
+			"path": "/etc/sandbox/seed.env", "owner": "root:root", "permissions": "0600", "content": env,
+		}},
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	user = append([]byte("#cloud-config\n"), doc...)
+	user = append(user, '\n')
+	meta = []byte("instance-id: " + instanceID + "\nlocal-hostname: " + host + "\n")
+	return user, meta, nil
 }

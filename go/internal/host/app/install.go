@@ -50,10 +50,10 @@ Options:
   --vm-cpus <n>        VM CPUs (default: host CPUs less 2, at least 4)
   --vm-memory <GiB>    VM memory (default: host memory less 6 GiB, at least 8)
   --vm-disk <GiB>      VM state disk (default: 60)
-  --driver <name>      The VM driver: vfkit (macOS) or qemu (Linux), the defaults,
-                       whose only network is sandbox netd, which keeps the VM from
-                       reaching this host; or lima, which cannot block the host's
-                       LAN address
+  --driver <name>      The VM driver: vfkit (macOS), qemu (Linux), or hyperv
+                       (Windows), the defaults, whose only network is sandbox netd,
+                       which keeps the VM from reaching this host; or lima (macOS,
+                       Linux), which cannot block the host's LAN address
   --vfkit <path>       The vfkit binary to use (default: vfkit on PATH)
   --qemu <path>        The qemu-system binary to use (default: on PATH)
   --limactl <path>     The Lima binary to use (default: limactl on PATH)
@@ -148,8 +148,8 @@ func (a *app) install(args []string) int {
 		}
 		kind, tool = k, p
 	}
-	if kind != "" && kind != "vfkit" && kind != "qemu" && kind != "lima" {
-		a.die("install: unknown driver '%s' (vfkit, qemu, or lima)", kind)
+	if kind != "" && kind != "vfkit" && kind != "qemu" && kind != "hyperv" && kind != "lima" {
+		a.die("install: unknown driver '%s' (vfkit, qemu, hyperv, or lima)", kind)
 	}
 	d, err := a.env.Install.RecordDriver(kind, tool)
 	if err != nil {

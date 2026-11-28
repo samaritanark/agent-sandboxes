@@ -14,6 +14,7 @@ import (
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/app"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/brokerkey"
+	"github.com/samaritanark/agent-sandboxes/go/internal/host/hyperv"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/netd"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/netdvm"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/proxycert"
@@ -22,9 +23,11 @@ import (
 )
 
 func main() {
-	// netd's processes (design D-31): started by the vfkit and qemu drivers, never by a user.
+	// netd's processes (design D-31): started by the vfkit, qemu, and hyperv drivers, never by a user.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "__netd-hyperv":
+			os.Exit(hyperv.NetdMain(os.Args[2:]))
 		case "__netd":
 			os.Exit(netdvm.NetdMain(os.Args[2:]))
 		case "__netd-worker":

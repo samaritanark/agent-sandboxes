@@ -41,6 +41,9 @@ install -d "${lib}/bin" "${lib}/setup" "${stage}/etc/sandbox"
 # Each session's egress gateway (design 5.8): the resolver, the connection check, and Envoy's parent.
 (cd go && CGO_ENABLED=0 GOOS=linux GOARCH="${goarch}" "${GO}" build -trimpath -buildvcs=false \
   -ldflags "-s -w" -o "${lib}/bin/sandbox-gateway" ./cmd/sandbox-gateway)
+# The VM's network link under Hyper-V (go/internal/host/hvlink); its unit runs under Hyper-V only.
+(cd go && CGO_ENABLED=0 GOOS=linux GOARCH="${goarch}" "${GO}" build -trimpath -buildvcs=false \
+  -ldflags "-s -w" -o "${lib}/bin/sandbox-hvlink" ./cmd/sandbox-hvlink)
 # The capability probe's canary (design 5.2.3 check 3): sandboxd runs it under each runtime with this
 # directory, which holds nothing else, as its read-only root; the mount points it needs are made here.
 canary="${lib}/canary/rootfs"
