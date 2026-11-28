@@ -1972,3 +1972,5 @@ m(HV, 'map[string]string{"SBX_PATH": path, "SBX_ID": strings.ToUpper(s.ID)}', 'm
 m(HV, '\tnextDisk   = "system-next.vhdx"', '\tnextDisk   = "system.vhdx.next"', R_HV, pkg="host/hyperv")
 m("internal/host/hyperv/proc.go", '[Console]::Error.WriteLine($_.Exception.Message)', 'Write-Error $_', "TestWrap", pkg="host/hyperv")
 m("internal/host/sshx/sshx.go", '"USERPROFILE", "ProgramData", "TMPDIR"', '"USERPROFILE", "TMPDIR"', "TestMinimalEnv", pkg="host/sshx")
+m("internal/host/netd/handoff.go", '\tcase <-h.done:\n\t\treturn false', '\tcase <-h.done:\n\t\treturn true', "TestHandoff", pkg="host/netd")
+m("internal/host/netd/handoff.go", '\tcase <-h.done:\n\t\treturn nil, net.ErrClosed', '\tcase <-h.done:\n\t\treturn nil, nil', "TestHandoff", pkg="host/netd")
