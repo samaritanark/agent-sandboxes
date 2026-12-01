@@ -673,18 +673,20 @@ func resumeSessionID(args []string) string {
 }
 
 // prepareResume syncs a resumed session's repositories before the attach (and returns them for
-// the live sync). The VM names them from the session's record; the host takes only those it has
-// synced before (it keeps sync state for each), so the VM cannot have it read any other directory,
-// and warns about the rest. When the VM cannot say, nothing is synced and resume goes on.
-func (a *app) prepareResume(ep driver.SSHEndpoint, id string) []string {
+// the live sync), and returns all the repositories the session names (for its history key), when
+// this host has synced each of them. The VM
+// names them from the session's record; the host takes only those it has synced before (it keeps
+// sync state for each), so the VM cannot have it read any other directory, and warns about the
+// rest. When the VM cannot say, nothing is synced and resume goes on.
+func (a *app) prepareResume(ep driver.SSHEndpoint, id string) (synced, repos []string) {
 	out, err := a.env.Transport.Output(a.ctx, ep, a.vmArgv(ResumeRepos, id), maxBindingsOutput)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	repos, err := parseResumeRepos(out)
+	repos, err = parseResumeRepos(out)
 	if err != nil {
 		fmt.Fprintf(a.env.Stderr, "WARNING: the sandbox VM's list of this session's repositories is invalid; they are not synced.\n")
-		return nil
+		return nil, nil
 	}
 	var known []string
 	for _, r := range repos {
@@ -697,7 +699,10 @@ func (a *app) prepareResume(ep driver.SSHEndpoint, id string) []string {
 		}
 		fmt.Fprintf(a.env.Stderr, "WARNING: not syncing %s: this host has not synced it into the sandbox VM before.\n", r)
 	}
-	return a.syncAndMirror(ep, known)
+	if len(known) != len(repos) {
+		repos = nil // keyed only by what this host has synced: the VM keeps its own key then
+	}
+	return a.syncAndMirror(ep, known), repos
 }
 
 // parseResumeRepos reads the helper's {"repos":[...]} as strictly as the run's pre-pass.

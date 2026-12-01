@@ -238,6 +238,12 @@ func writeAgentFiles(store, historyStore string, uid int) func(string, cli.Agent
 			if history, err = historyDir(historyStore, f.Agent, f.Tier, f.HistoryKey, uid); err != nil {
 				return err
 			}
+			if f.LegacyKey != "" {
+				// not fatal: the conversations stay under the old key, and the next launch tries again
+				if err := rekeyHistory(historyStore, f.LegacyKey, f.HistoryKey, uid); err != nil {
+					fmt.Fprintf(os.Stderr, "WARNING: could not move %s's history to its new key: %v\n", f.Agent, err)
+				}
+			}
 			return nil
 		}
 		if err := os.Mkdir(history, 0o700); err != nil && !errors.Is(err, os.ErrExist) {

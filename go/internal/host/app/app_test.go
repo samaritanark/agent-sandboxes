@@ -3,7 +3,9 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samaritanark/agent-sandboxes/go/internal/historysync"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/auditpull"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/driver"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/syncgate"
@@ -48,6 +51,52 @@ type fakeTransport struct {
 	// sandboxd ctl list's output
 	sessions string
 	lists    int
+	// the VM's agent history store ("": an empty one), its base, and the history commands run
+	vmHistory string
+	vmBase    []byte
+	histCmds  [][]string
+}
+
+// history plays the VM's history commands (cmd/sandbox-vm/historysync.go) on f.vmHistory.
+func (f *fakeTransport) history(argv []string, stdin io.Reader, stdout io.Writer) (int, error) {
+	f.histCmds = append(f.histCmds, argv[1:])
+	var root *os.Root
+	if f.vmHistory != "" {
+		var err error
+		if root, err = os.OpenRoot(f.vmHistory); err != nil {
+			return 1, err
+		}
+		defer root.Close()
+	}
+	switch argv[1] {
+	case HistoryStateCmd:
+		st := historysync.State{Files: []historysync.Entry{}, Base: []historysync.Entry{}}
+		if root != nil {
+			st.Files, _ = historysync.Scan(root)
+			if st.Files == nil {
+				st.Files = []historysync.Entry{}
+			}
+		}
+		if f.vmBase != nil {
+			json.Unmarshal(f.vmBase, &st.Base)
+		}
+		return 0, json.NewEncoder(stdout).Encode(st)
+	case HistoryPutCmd:
+		r, err := historysync.Sink{Root: root, UID: -1}.Apply(stdin, true)
+		if err != nil {
+			return 1, nil
+		}
+		fmt.Fprintf(stdout, "%d %d %d\n", r.Written, r.Deleted, r.Kept)
+	case HistoryGetCmd:
+		var paths []string
+		json.NewDecoder(stdin).Decode(&paths)
+		if err := historysync.WriteTar(stdout, root, paths, nil); err != nil {
+			return 1, nil
+		}
+	case HistoryBaseCmd:
+		f.vmBase, _ = io.ReadAll(stdin)
+	}
+	return 0, nil
 }
 
 func (f *fakeTransport) Run(_ context.Context, _ driver.SSHEndpoint, argv []string, stdin io.Reader, stdout, _ io.Writer, tty bool) (int, error) {
@@ -60,6 +109,9 @@ func (f *fakeTransport) Run(_ context.Context, _ driver.SSHEndpoint, argv []stri
 	if len(argv) >= 2 && argv[1] == MirrorPath {
 		f.mirrors = append(f.mirrors, argv[2:])
 		return 0, nil
+	}
+	if len(argv) >= 2 && (argv[1] == HistoryPutCmd || argv[1] == HistoryGetCmd || argv[1] == HistoryBaseCmd) {
+		return f.history(argv, stdin, stdout)
 	}
 	if len(argv) > 1 && argv[0] == SandboxdCommand {
 		b, _ := io.ReadAll(stdin)
@@ -89,6 +141,11 @@ func (f *fakeTransport) Output(_ context.Context, _ driver.SSHEndpoint, argv []s
 			return []byte(`{"secrets":[],"repos":[]}`), nil
 		}
 		return []byte(f.bindings), f.bindingsErr
+	}
+	if len(argv) > 1 && argv[1] == HistoryStateCmd {
+		var b bytes.Buffer
+		_, err := f.history(argv, nil, &b)
+		return b.Bytes(), err
 	}
 	if len(argv) > 1 && argv[1] == auditpull.VMRead {
 		return []byte(f.auditRecords[argv[2]+"/"+argv[3]]), nil

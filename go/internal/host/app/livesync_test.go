@@ -139,16 +139,19 @@ func TestPrepareResume(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(vmdir, "while-away.txt"), []byte("x\n"), 0o644)
 	tr.resume = `{"repos":["` + repo + `","` + other + `"]}`
-	got := a.prepareResume(driver.SSHEndpoint{}, "ses-20261126-213445-5114")
+	got, all := a.prepareResume(driver.SSHEndpoint{}, "ses-20261126-213445-5114")
 	if strings.Join(got, ",") != repo || !strings.Contains(out.String(), "WARNING: not syncing "+other) {
 		t.Errorf("%q\n%s", got, out.String())
+	}
+	if all != nil {
+		t.Errorf("a session naming a repository this host never synced has its history keyed: %q", all)
 	}
 	if _, err := os.Stat(filepath.Join(repo, "while-away.txt")); err != nil {
 		t.Error("the resume did not sync the session's repository first")
 	}
 	for _, bad := range []string{"", `{"repos":["rel"]}`, `{"repos":["` + repo + `"]} x`, `{"secrets":[],"repos":["` + repo + `"]}`} {
 		tr.resume = bad
-		if got := a.prepareResume(driver.SSHEndpoint{}, "ses-20261126-213445-5114"); len(got) != 0 {
+		if got, _ := a.prepareResume(driver.SSHEndpoint{}, "ses-20261126-213445-5114"); len(got) != 0 {
 			t.Errorf("%q synced %q", bad, got)
 		}
 	}

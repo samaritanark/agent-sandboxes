@@ -66,6 +66,22 @@ An agent's conversation history (Claude Code's `projects/`, Codex's
   that holds higher-tier access;
 - at tier 1, only for the session.
 
+Your machine keeps a copy of the tier 2 and 3 history in `~/.sandbox/agent-history`,
+exchanged with the VM before and after each `run` and `resume`, and every five
+minutes while you are attached. A file changed on one side goes to the other (the
+later change wins if both changed it), and a file deleted on one side is deleted on
+the other unless the other side changed it. So:
+
+- the history survives a rebuilt or reinstalled VM;
+- if you sync `~/.sandbox` between machines (Syncthing, say), a conversation started
+  on one can be continued with `/resume` on another. Repositories are named by their
+  path below your home directory, so keep them at the same place on each machine,
+  or set `history-key: remote` (see [Configuration](configuration.md#keys)).
+
+Continuing the same conversation on two machines before the copies meet keeps the
+later one and drops the other's turns. Syncthing's conflict copies are never sent to
+a VM.
+
 The agent's configuration (settings, global instructions) is copied fresh into
 every session as a writable copy and discarded at the end, so an agent cannot
 plant a setting or hook that a later session picks up.

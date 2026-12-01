@@ -110,6 +110,16 @@ at the same tier share that history and are one trust domain for it: a
 conversation can carry an injected instruction from one session to the next,
 which is the cost of the agent's own `/resume`.
 
+Your machine keeps a copy of that history in `~/.sandbox/agent-history`. It is
+what the agent wrote, so the host treats it as data: only regular files under
+checked names travel, through a root-confined directory and never through a
+link, and nothing on your machine reads them as configuration (they never go in
+your own `~/.claude` or `~/.codex`). If you sync `~/.sandbox` between machines,
+the trust domain above spans them: an instruction injected into a conversation
+on one machine reaches `/resume` on the others. The transcripts hold what the
+agent read and wrote, including repository content; they hold only placeholder
+credentials, since the broker keeps the real ones.
+
 ## The sync gate
 
 The agent edits a copy of your repository in the VM. Its changes reach your

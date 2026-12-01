@@ -121,7 +121,9 @@ The import takes each Claude Code conversation whose v2 session record
 that exist on this machine, and adds it to that tier and repository set's
 history in the VM. A later v3 session at the same tier on the same
 repositories can continue it with Claude's `/resume`. The import keeps files
-already there, so running `sandbox migrate` again is safe.
+already there, so running `sandbox migrate` again is safe. The next `run` or
+`resume` copies the imported history to `~/.sandbox/agent-history`, like the
+rest of v3's history.
 
 Conversations it can't place stay in `~/.sandbox/agent-home/claude/projects/`:
 tier 1 sessions, repositories not on this machine, and conversations without a

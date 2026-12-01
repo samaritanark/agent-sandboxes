@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/samaritanark/agent-sandboxes/go/internal/brokerseal"
 	"github.com/samaritanark/agent-sandboxes/go/internal/cli"
 	"github.com/samaritanark/agent-sandboxes/go/internal/config"
+	"github.com/samaritanark/agent-sandboxes/go/internal/historysync"
 	"github.com/samaritanark/agent-sandboxes/go/internal/opstate"
 	"github.com/samaritanark/agent-sandboxes/go/internal/sandboxd/auditlog"
 	"github.com/samaritanark/agent-sandboxes/go/internal/sandboxd/daemon"
@@ -124,6 +126,28 @@ func main() {
 			os.Exit(1)
 		}
 		os.Stdout.WriteString(strconv.Itoa(n) + "\n")
+		return
+	}
+	if (len(os.Args) == 2 && (os.Args[1] == historyPutCmd || os.Args[1] == historyGetCmd || os.Args[1] == historyBaseCmd)) ||
+		(len(os.Args) >= 2 && len(os.Args) <= 66 && os.Args[1] == historyStateCmd) {
+		var err error
+		switch os.Args[1] {
+		case historyStateCmd:
+			err = historyState(sessionspec.AgentHistoryStore, HistoryBaseFile, daemon.AgentUID, os.Args[2:], os.Stdout)
+		case historyPutCmd:
+			var res historysync.Result
+			if res, err = historyPut(sessionspec.AgentHistoryStore, daemon.AgentUID, os.Stdin); err == nil {
+				fmt.Fprintf(os.Stdout, "%d %d %d\n", res.Written, res.Deleted, res.Kept)
+			}
+		case historyGetCmd:
+			err = historyGet(sessionspec.AgentHistoryStore, os.Stdin, os.Stdout)
+		case historyBaseCmd:
+			err = historyBase(HistoryBaseFile, os.Stdin)
+		}
+		if err != nil {
+			os.Stderr.WriteString("ERROR: " + err.Error() + "\n")
+			os.Exit(1)
+		}
 		return
 	}
 	if len(os.Args) == 3 && os.Args[1] == canaryCmd {

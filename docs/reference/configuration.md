@@ -21,6 +21,7 @@ never go there in bulk (see [Secrets](../how-to/secrets.md)).
 | `egress-rules.yaml` | your L7 rules (see [Egress rules](../how-to/egress-rules.md)) |
 | `secrets/` | the secret store: one file per secret, mode 0600 |
 | `secrets/.bindings/` | each secret's binding (hosts and injection, or readable) |
+| `agent-history/` | a copy of the agents' tier 2 and 3 conversation history, exchanged with the VM around each `run` and `resume` (see [Agent history](agents-and-tiers.md#agent-history)). Sync it between machines to resume conversations on any of them. |
 | `agent-config/<agent>/` | the agent settings `sandbox onboard` copied (`settings.json` and `CLAUDE.md` for Claude Code; `config.toml`, `AGENTS.md`, and the account's `identity.json` for Codex). No logins. |
 | `vm/` | the VM's driver state, SSH keys, and pinned host key |
 | `sync/` | the sync engine's state per repository |
@@ -50,6 +51,9 @@ overlay: /path/to/overlay-myteam     # team overlay dir (or SANDBOX_OVERLAY env)
 runtime: gvisor                      # kata (default) or gvisor; run --runtime overrides it.
                                      #   Read only from this file, never a repo's config.
                                      #   See how-to/runtimes.md
+
+history-key: home                    # how a repository's agent history is named:
+                                     #   home (default), remote, or path. Read on your machine.
 
 extra_allowed_domains:               # merged with the tier allowlist on every run
   - git.example.com                  #   (also settable via env or an overlay profile)
@@ -111,6 +115,7 @@ shared_tree_policy: deny             # refuse, instead of warn about, sessions s
                                      #   across tiers or allowlists (OVERLAY-ONLY)
 ```
 
+- `history-key` — how the agents' history for a repository is named, so that every machine finds the same conversations for it. `home` (the default): the repository's path below your home directory, so `~/code/foo` is the same repository on macOS, Linux, and Windows; a repository outside your home is named by its full path. `remote`: its `origin` URL (without scheme, user, or `.git`), so clones of one repository share history wherever they are; a repository without an origin falls back to `home`. `path`: its full path, so history stays with each machine (it still survives a rebuilt VM). Changing it starts the affected repositories' history afresh under the new name; the old history stays in `~/.sandbox/agent-history`. See [Agent history](agents-and-tiers.md#agent-history).
 - `extra_allowed_domains` — see [Persistent extra domains](../how-to/persistent-domains.md).
 - `blocked_domains` / `blocked_cidrs` — see [Never-allow block list](../how-to/persistent-domains.md#never-allow-a-personal-block-list). All three domain sources are still subject to the blocked-destinations check.
 - `masked_paths` — see [Extending the mask](../explanation/security-model.md#extending-the-mask).

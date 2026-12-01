@@ -14,8 +14,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,7 +27,6 @@ import (
 	"strings"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/driver"
-	"github.com/samaritanark/agent-sandboxes/go/internal/host/syncgate"
 	"github.com/samaritanark/agent-sandboxes/go/internal/secrets"
 )
 
@@ -234,28 +231,19 @@ type v2Session struct {
 
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// historyKey is v3's repository-set key (the CLI's historyKey over the VM copies' IDs).
-func historyKey(repos []string) (string, bool) {
-	var ids []string
+// historyKey is v3's repository-set key for repos, as a launch names it (historyKeys), when each
+// of them is a directory on this machine.
+func (a *app) historyKey(repos []string) (string, bool) {
+	if len(repos) == 0 {
+		return "", false
+	}
 	for _, r := range repos {
 		if st, err := os.Stat(r); err != nil || !st.IsDir() {
 			return "", false
 		}
-		id, err := syncgate.RepoID(r)
-		if err != nil {
-			return "", false
-		}
-		ids = append(ids, id)
 	}
-	if len(ids) == 0 {
-		return "", false
-	}
-	if len(ids) == 1 {
-		return ids[0], true
-	}
-	sort.Strings(ids)
-	h := sha256.Sum256([]byte(strings.Join(ids, "\n")))
-	return hex.EncodeToString(h[:16]), true
+	env, _ := a.historyKeys(repos)
+	return strings.TrimPrefix(env[0], HistoryKeyEnv+"="), true
 }
 
 // importClaudeHistory adds Claude Code's v2 conversations to v3's history: each transcript
@@ -286,7 +274,7 @@ func (a *app) importClaudeHistory(agentHome string) {
 		if tier < 2 || tier > 3 {
 			continue
 		}
-		if key, ok := historyKey(s.Repos); ok {
+		if key, ok := a.historyKey(s.Repos); ok {
 			where[s.AgentSessionID] = dest{tier, key}
 		}
 	}

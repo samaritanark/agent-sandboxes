@@ -143,6 +143,8 @@ Conversation history is kept in the VM:
 - **Tier 2 and 3:** per agent, tier, and set of repositories. A new session at
   the same tier on the same repositories sees it, so Claude's `/resume` and
   Codex's session history work. Sessions at different tiers never share history.
+  Your machine keeps a copy in `~/.sandbox/agent-history`, so the history survives a
+  rebuilt VM and follows you to other machines that sync `~/.sandbox`.
 
 ## Checking
 

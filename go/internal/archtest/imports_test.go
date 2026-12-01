@@ -45,9 +45,11 @@ var allowed = map[string][]string{
 	"sandboxd/daemon":       {"brokerseal", "egressmatch", "gateway/gwpolicy", "kubeapi", "l7", "sandboxd/auditlog", "sandboxd/journal", "sandboxd/limits", "sandboxd/netsetup", "sandboxd/pki", "sandboxd/runtime", "sessionspec"},
 	// the sync protocol (host engine and in-VM agent) and the in-VM agent itself
 	"syncproto": {},
-	"syncagent": {"syncproto"},
-	"vetting":   {"bashcompat", "config", "deviation"}, // the gate is injected, never imported
-	"checks":    {"config", "deviation", "egressmatch"},
+	// the agents' history exchange between the VM and the host (owner decision 2026-11-30)
+	"historysync": {},
+	"syncagent":   {"syncproto"},
+	"vetting":     {"bashcompat", "config", "deviation"}, // the gate is injected, never imported
+	"checks":      {"config", "deviation", "egressmatch"},
 	// domain matching shared by the policy layer and the gateway and resolver: pure functions
 	"egressmatch": {},
 	"l7":          {"egressmatch"},
@@ -82,7 +84,7 @@ var allowed = map[string][]string{
 	// The host binary's packages (design 5.1). They import only each other.
 	"host/driver":  {},
 	"host/release": {},
-	"host/app": {"brokerseal", "secrets", "host/auditpull", "host/brokerkey", "host/driver", "host/gitobj", "host/gitref", "host/release", "host/sizing",
+	"host/app": {"brokerseal", "historysync", "secrets", "host/auditpull", "host/brokerkey", "host/driver", "host/gitobj", "host/gitref", "host/release", "host/sizing",
 		"host/syncengine", "host/syncgate", "opstate"},
 	"host/sizing":     {},
 	"host/syncgate":   {"tables", "yamllist"},
@@ -111,7 +113,7 @@ var allowed = map[string][]string{
 // Adding a policy package here is a design change, not a code change.
 func hostSafe(name string) bool {
 	switch name {
-	case "tables", "opstate", "yamllist", "syncproto", "tty", "brokerseal",
+	case "tables", "opstate", "yamllist", "syncproto", "tty", "brokerseal", "historysync",
 		// the secret command and its store (files only), and the named fixes it consults
 		"secretcmd", "secrets", "deviation":
 		return true

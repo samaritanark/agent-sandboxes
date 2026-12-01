@@ -11,6 +11,11 @@ What you keep depends on the tier:
   list) picks up where you left off. History never crosses tiers.
 - **Tier 1** history goes with the session.
 
+Tier 2 and 3 history is also copied to `~/.sandbox/agent-history` on your machine. If you sync
+`~/.sandbox` between machines, start a session on the same repository and tier on the other machine
+and use the agent's `/resume`: the conversation is there, with nothing to export or import. See
+[Agent history](../reference/agents-and-tiers.md#agent-history).
+
 To keep a session alive across disconnects (a long build in flight), pass `--keep-alive` to `run`
 or `resume`, and reattach later:
 

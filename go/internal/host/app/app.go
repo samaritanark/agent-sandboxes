@@ -250,6 +250,7 @@ func (a *app) proxy(args []string) int {
 	}
 	archive := a.pushState(ep)
 	var extra []string
+	stopHistory := func() {} // the exchange every few minutes while a session is attached
 	if len(args) > 0 && args[0] == "run" {
 		wd, err := os.Getwd()
 		if err != nil {
@@ -279,19 +280,32 @@ func (a *app) proxy(args []string) int {
 		}
 		live := a.startLiveSync(ep, prep.synced)
 		defer live.finish()
+		env, rekey := a.historyKeys(prep.synced)
+		extra = append(extra, env...)
+		a.syncHistory(ep, false, rekey...)
+		stopHistory = a.historyWhileAttached(ep)
 	}
 	if len(args) > 1 && args[0] == "resume" {
 		if id := resumeSessionID(args[1:]); id != "" {
-			live := a.startLiveSync(ep, a.prepareResume(ep, id))
+			synced, repos := a.prepareResume(ep, id)
+			live := a.startLiveSync(ep, synced)
 			defer live.finish()
+			env, rekey := a.historyKeys(repos) // a session torn down is launched again with it
+			extra = append(extra, env...)
+			a.syncHistory(ep, false, rekey...)
+			stopHistory = a.historyWhileAttached(ep)
 		}
 	}
 	rc, err := a.env.Transport.Run(a.ctx, ep, a.vmArgvEnv(extra, args...), a.env.Stdin, a.env.Stdout, a.env.Stderr, a.env.StdinTTY)
+	stopHistory()
 	a.releaseEndpoints(ep) // a session that ended (this one, or a detached one) closes its endpoints
 	if err != nil {
 		a.die("cannot run the command in the sandbox VM: %v", err)
 	}
 	a.pullAudit(ep)
+	if len(args) > 0 && (args[0] == "run" || args[0] == "resume" || args[0] == "stop") {
+		a.syncHistory(ep, false) // what the session wrote, to the host's copy
+	}
 	return rc
 }
 

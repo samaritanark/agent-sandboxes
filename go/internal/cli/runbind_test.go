@@ -184,6 +184,23 @@ func TestSetUpAgent(t *testing.T) {
 	if f := c.setUpAgent(mk(1, "0123456789abcdef"), LaunchSpec{Agent: "claude"}, SessionRecord{ID: "ses-20261126-213445-5114"}); f.HistoryKey != "" {
 		t.Errorf("tier 1 kept history: %q", f.HistoryKey)
 	}
+	// the host's key for the set (the same on every machine) wins; the VM's own becomes the legacy
+	// one, whose history the launch moves over
+	hk := *c
+	hk.env.Getenv = func(k string) string {
+		return map[string]string{HistoryKeyEnv: "00112233445566778899aabbccddeeff"}[k]
+	}
+	sp = mk(2, "0123456789abcdef")
+	if f := hk.setUpAgent(sp, LaunchSpec{Agent: "claude"}, SessionRecord{ID: "ses-20261126-213445-5114"}); f.HistoryKey != "00112233445566778899aabbccddeeff" || f.LegacyKey != "0123456789abcdef" ||
+		sp.Mounts[len(sp.Mounts)-1].Source != sessionspec.AgentHistoryStore+"/claude/tier2/00112233445566778899aabbccddeeff" {
+		t.Errorf("host key: %+v", f)
+	}
+	for _, bad := range []string{"../x", "ABCDEF0123456789", "0123"} {
+		hk.env.Getenv = func(string) string { return bad }
+		if f := hk.setUpAgent(mk(2, "0123456789abcdef"), LaunchSpec{Agent: "claude"}, SessionRecord{ID: "ses-20261126-213445-5114"}); f.HistoryKey != "0123456789abcdef" || f.LegacyKey != "" {
+			t.Errorf("bad host key %q taken: %+v", bad, f)
+		}
+	}
 	var errb bytes.Buffer
 	nc := &cmdCtx{env: Env{CredentialPresent: func(string) bool { return false }, CredentialBinding: onboarded.CredentialBinding}, stdout: io.Discard, stderr: &errb}
 	if rc := runDie(func() { nc.setUpAgent(mk(2, "0123456789abcdef"), LaunchSpec{Agent: "claude"}, SessionRecord{}) }); rc != 1 || !strings.Contains(errb.String(), "claude is not onboarded") {

@@ -1392,7 +1392,7 @@ m("internal/sandboxd/daemon/daemon.go", '\t\tm := runtime.MicroVM{ID: cid, Runti
 m("internal/host/app/runsecrets.go", '\t\t\tif _, err = os.Stat(filepath.Join(a.env.StateDir, "sync", rid, "state.json")); err == nil {', '\t\t\tif true {', "TestPrepareResume", pkg="host/app")
 m("internal/host/app/runsecrets.go", '\t\t\tif sessionIDRE.MatchString(a) {\n\t\t\t\treturn a\n\t\t\t}', '\t\t\treturn a', "TestPrepareResume", pkg="host/app")
 m("internal/host/app/runsecrets.go", '\t\treturn nil, err\n\t}\n\tif _, err := dec.Token(); err != io.EOF {\n\t\treturn nil, errors.New("trailing data")', '\t\treturn nil, err\n\t}\n\tif false {\n\t\treturn nil, errors.New("trailing data")', "TestPrepareResume", pkg="host/app")
-m("internal/host/app/app.go", '\t\t\tlive := a.startLiveSync(ep, a.prepareResume(ep, id))', '\t\t\tlive := a.startLiveSync(ep, nil)', "TestPrepareResume|TestResume", pkg="host/app",
+m("internal/host/app/app.go", '\t\t\tlive := a.startLiveSync(ep, synced)', '\t\t\tlive := a.startLiveSync(ep, nil)', "TestPrepareResume|TestResume", pkg="host/app",
   equivalent="no host test drives a proxied resume; the appliance run covers it")
 m("internal/cli/resume.go", '\tif !resumeSessionIDRE.MatchString(id) {\n\t\treturn nil, false\n\t}', '', "TestSessionRepos")
 
@@ -1460,7 +1460,6 @@ R_MG = "TestMigrate|TestRemoveV2|TestInstallFindsV2"
 m(MG, '\t\tif tier < 2 || tier > 3 {', '\t\tif tier > 3 {', R_MG, pkg="host/app")
 m(MG, '\t\tif json.Unmarshal(b, &s) != nil || s.Agent != "claude" || !uuidRE.MatchString(s.AgentSessionID) {', '\t\tif json.Unmarshal(b, &s) != nil || !uuidRE.MatchString(s.AgentSessionID) {', R_MG, pkg="host/app")
 m(MG, '\t\tif st, err := os.Stat(r); err != nil || !st.IsDir() {\n\t\t\treturn "", false\n\t\t}', '', R_MG, pkg="host/app")
-m(MG, '\tsort.Strings(ids)\n\th := sha256', '\th := sha256', R_MG, pkg="host/app")
 m(MG, '\t\tcase fi.Mode().IsRegular():', '\t\tcase !fi.IsDir():', R_MG, pkg="host/app")
 m(MG, '\t\t\tif b, err := st.Binding(e.Name()); err != nil || len(b.Hosts) > 0 || b.Readable {', '\t\t\tif b, err := st.Binding(e.Name()); err != nil || b.Readable {', R_MG, pkg="host/app")
 m(MG, '\t\t\tif !a.env.StdinTTY {\n\t\t\t\ta.die(', '\t\t\tif false {\n\t\t\t\ta.die(', R_MG, pkg="host/app")
@@ -2011,3 +2010,44 @@ m(UP, '\tif rollback && (image != "" || ref != "") || image != "" && ref != "" {
 m(UP, '\tif !verified {\n\t\tfmt.Fprintf(a.env.Stderr, "WARNING: %s is a development image', '\tif true {\n\t\tfmt.Fprintf(a.env.Stderr, "WARNING: %s is a development image', R_REL, pkg="host/app")
 m("internal/host/app/install.go", '\tif image != "" && ref != "" {', '\tif false {', R_REL, pkg="host/app")
 m("internal/host/app/install.go", '\t\tcase "--image-ref":\n\t\t\tref = value()', '\t\tcase "--image-ref":\n\t\t\tvalue()', R_REL, pkg="host/app")
+
+# ---- the agents' history follows the operator between machines (owner decision 2026-11-30)
+HS = "internal/historysync/historysync.go"
+R_HS = "TestValidPath|TestReconcile|TestRoundTrip|TestApplyRefuses|TestKey"
+m(HS, '\t\t\tif bok && same(he, be) {', '\t\t\tif bok {', R_HS)
+m(HS, '\t\t\tif bok && same(ve, be) && !hostFresh {', '\t\t\tif bok && same(ve, be) {', R_HS)
+m(HS, '\t\t\tif bok && same(ve, be) && !hostFresh {', '\t\t\tif bok && !hostFresh {', R_HS)
+m(HS, 'return a.MTime > b.MTime || (a.MTime == b.MTime && a.Size > b.Size)', 'return a.MTime > b.MTime', R_HS)
+m(HS, '\t\tp = reconcile(host, vm, nil, true)\n', '', R_HS)
+m(HS, '\t\tstrings.Contains(c, ".sync-conflict-") || ', '\t\t', R_HS)
+m(HS, '\tif len(parts) < 4 || len(parts) > MaxDepth || !validPrefix(parts) {', '\tif len(parts) < 4 || len(parts) > MaxDepth {', R_HS)
+m(HS, '\t\tif st.ModTime().UnixMicro() > mt.UnixMicro() {', '\t\tif false {', R_HS)
+m(HS, '\t\terr = s.Root.Chtimes(tmp, mt, mt)', '\t\terr = nil', R_HS)
+m(HS, '\t\tif h.Name == DeleteList && first && allowDeletes {', '\t\tif h.Name == DeleteList && first {', R_HS)
+m(HS, '\t\tif h.Typeflag != tar.TypeReg || !ValidPath(h.Name) {', '\t\tif h.Typeflag != tar.TypeReg {', R_HS)
+m(HS, '\tif st, err := root.Lstat(p); err != nil || !st.Mode().IsRegular() {\n\t\treturn 0, nil // gone', '\tif _, err := root.Lstat(p); err != nil {\n\t\treturn 0, nil // gone', R_HS,
+  equivalent="a link is then refused by O_NOFOLLOW and a FIFO by the stat after the open; the first check is defense in depth")
+m(HS, '\tsort.Strings(s)\n\treturn hashHex', '\treturn hashHex', R_HS)
+VH = "cmd/sandbox-vm/historysync.go"
+R_VH = "TestHistory"
+m(VH, '.Decode(&es) != nil || es == nil || historysync.CheckEntries(es) != nil {', '.Decode(&es) != nil || historysync.CheckEntries(es) != nil {', R_VH, pkg="../cmd/sandbox-vm")
+m(VH, '\tif err := historysync.CheckEntries(es); err != nil {\n\t\treturn err\n\t}\n\tb, _ := json.Marshal(es)', '\tb, _ := json.Marshal(es)', R_VH, pkg="../cmd/sandbox-vm")
+m(VH, '\t\tif err := historysync.Rekey(root, old, key, uid); err != nil {\n\t\t\treturn err\n\t\t}', '', R_VH, pkg="../cmd/sandbox-vm")
+m(HS, '\tif !keyRE.MatchString(old) || !keyRE.MatchString(key) || old == key {', '\tif old == key {', "TestRekey")
+m(HS, '\t\t\treturn nil // the new key already has it: that one stays', '\t\t\treturn root.Rename(p, dst)', "TestRekey")
+m(HS, '\treturn root.RemoveAll(from)', '\treturn nil', "TestRekey")
+m(HS, '\t\tfor _, tier := range []string{"tier2", "tier3"} {', '\t\tfor _, tier := range []string{"tier2"} {', "TestRekey")
+HH = "internal/host/app/history.go"
+R_HH = "TestHistory"
+m(HH, '\t\tif rel, err := filepath.Rel(home, p); err == nil && rel != "." && rel != ".." &&', '\t\tif rel, err := filepath.Rel(home, p); err == nil &&', R_HH, pkg="host/app")
+m(HH, '\t\treturn historysync.ID(historysync.PathIdentity(filepath.ToSlash(p)))\n\t}\n\tif home', '\t}\n\tif home', R_HH, pkg="host/app")
+m(HH, '\t\tif o := historysync.Key(old); o != key {', '\t\tif o := historysync.Key(old); true {', R_HH, pkg="host/app",
+  equivalent="a rekey from a key to itself is refused by the VM, and the keys differ whenever the host names the set")
+m(HH, '\tfresh := errors.Is(serr, fs.ErrNotExist)', '\tfresh := false', R_HH, pkg="host/app")
+m(HH, '\tif plan.Empty() && sameEntries(plan.Base, st.Base) {\n\t\treturn nil\n\t}', '', R_HH, pkg="host/app")
+m(HH, '\tif plan.Base == nil {\n\t\tplan.Base = []historysync.Entry{} // "[]", not null\n\t}', '', R_HH, pkg="host/app")
+m(HH, '\tif err := historysync.CheckEntries(st.Files); err != nil {\n\t\treturn st, err\n\t}', '', R_HH, pkg="host/app")
+m(HH, '\tfor _, p := range plan.DeleteHost {', '\tfor _, p := range plan.DeleteHost[:0] {', R_HH, pkg="host/app")
+m("internal/cli/runagent.go", '\t\t\tif k := c.getenv(HistoryKeyEnv); historyKeyRE.MatchString(k) && k != f.HistoryKey {', '\t\t\tif k := c.getenv(HistoryKeyEnv); k != "" && k != f.HistoryKey {', "TestSetUpAgent")
+m("internal/host/app/runsecrets.go", '\tif len(known) != len(repos) {\n\t\trepos = nil', '\tif false {\n\t\trepos = nil', "TestPrepareResume", pkg="host/app")
+m(HH, '\t\tif err := historysync.Rekey(root, old, key, -1); err != nil {\n\t\t\treturn fmt.Errorf("%s: %v", a.tilde(dir), err)\n\t\t}', '', R_HH, pkg="host/app")

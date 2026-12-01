@@ -111,8 +111,9 @@ func TestMigrate(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("%d %s", rc, errb.String())
 	}
-	id1, _ := syncgate.RepoID(repo)
-	key2, _ := historyKey([]string{other, repo})
+	ka := &app{env: Env{StateDir: state, Stderr: io.Discard}, ctx: context.Background()}
+	id1, _ := ka.historyKey([]string{repo})
+	key2, _ := ka.historyKey([]string{other, repo})
 	got1 := strings.Join(tr.imports["claude 2 "+id1], ",")
 	if got1 != "-workspace/11111111-1111-4111-8111-111111111111.jsonl=tier2 one repo,-workspace/11111111-1111-4111-8111-111111111111/subagents/a.jsonl=sub" {
 		t.Errorf("tier 2: %q", got1)
@@ -129,8 +130,11 @@ func TestMigrate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(state, "agent-home", "claude", ".credentials.json")); err != nil {
 		t.Error("touched v2's agent home")
 	}
-	// the key is the CLI's: the copy IDs, sorted, hashed
-	if k, _ := historyKey([]string{repo, other}); k != key2 {
+	// the key is a launch's: the history IDs, sorted, hashed
+	if old, _ := syncgate.RepoID(repo); old == id1 || len(id1) != 16 {
+		t.Errorf("tier 2 key %q", id1)
+	}
+	if k, _ := ka.historyKey([]string{repo, other}); k != key2 {
 		t.Error("the key depends on the order")
 	}
 }

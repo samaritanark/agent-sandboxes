@@ -70,8 +70,16 @@ type AgentFiles struct {
 	Agent      string
 	Tier       int
 	HistoryKey string            // the repository set's key; "" at tier 1
+	LegacyKey  string            // the set's key before the host chose it, whose history moves to HistoryKey; "" when none
 	Config     map[string][]byte // file name: content
 }
+
+// HistoryKeyEnv is the repository set's history key as the host names it (historysync.Key of its
+// repositories' history IDs), so that the history the host keeps for the set in
+// ~/.sandbox/agent-history, and other machines' with it, is the one the session uses.
+const HistoryKeyEnv = "SANDBOX_HISTORY_KEY"
+
+var historyKeyRE = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
 
 // historyKey is a launch's repository-set key: the one workspace copy's ID, or a hash of the
 // sorted IDs of several (design 5.7 item 2).
@@ -173,7 +181,12 @@ func (c *cmdCtx) setUpAgent(spec *sessionspec.Spec, s LaunchSpec, rec SessionRec
 			}
 		}
 		if len(copies) > 0 {
+			// the host names the set the same way on every machine (HistoryKeyEnv); without it,
+			// the VM's own repository IDs, which only this machine shares
 			f.HistoryKey = historyKey(copies)
+			if k := c.getenv(HistoryKeyEnv); historyKeyRE.MatchString(k) && k != f.HistoryKey {
+				f.HistoryKey, f.LegacyKey = k, f.HistoryKey
+			}
 			history = sessionspec.HistoryPath(s.Agent, spec.Tier, f.HistoryKey)
 		}
 	}
