@@ -99,7 +99,7 @@ After the VM is up, `install` looks for v2: `~/.sandbox/agent-home`, the Lima VM
       claude: run 'claude setup-token', then: sandbox onboard --agent claude
       codex:  sandbox onboard --agent codex
 ==> Importing Claude Code's v2 conversations into v3's per-tier, per-repository history
-    12 conversation(s) imported; 30 stay in ~/.sandbox/agent-home (tier 1, or repositories not on this machine).
+    12 conversation(s) imported; 30 stay in ~/.sandbox/agent-home (6 at tier 1, 22 with no v2 session record, 2 whose repositories are not on this machine).
 v2 is still installed. When you no longer need it: sandbox migrate --remove-v2
 ```
 
@@ -119,7 +119,9 @@ never feeds a session at another.
 The import takes each Claude Code conversation whose v2 session record
 (`~/.sandbox/logs/<session>/session.json`) names tier 2 or 3 and repositories
 that exist on this machine, and adds it to that tier and repository set's
-history in the VM. A later v3 session at the same tier on the same
+history in the VM. A session recorded on another machine (its logs synced here)
+counts when its repositories are at the same place below your home directory:
+`/home/jdoe/code/foo` there is `~/code/foo` here. A later v3 session at the same tier on the same
 repositories can continue it with Claude's `/resume`. The import keeps files
 already there, so running `sandbox migrate` again is safe. The next `run` or
 `resume` copies the imported history to `~/.sandbox/agent-history`, like the

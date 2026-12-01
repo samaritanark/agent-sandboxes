@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -232,24 +233,50 @@ type v2Session struct {
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // historyKey is v3's repository-set key for repos, as a launch names it (historyKeys), when each
-// of them is a directory on this machine.
+// of them is a directory on this machine (localRepo).
 func (a *app) historyKey(repos []string) (string, bool) {
 	if len(repos) == 0 {
 		return "", false
 	}
+	local := make([]string, 0, len(repos))
 	for _, r := range repos {
-		if st, err := os.Stat(r); err != nil || !st.IsDir() {
+		l, ok := a.localRepo(r)
+		if !ok {
 			return "", false
 		}
+		local = append(local, l)
 	}
-	env, _ := a.historyKeys(repos)
+	env, _ := a.historyKeys(local)
 	return strings.TrimPrefix(env[0], HistoryKeyEnv+"="), true
+}
+
+// otherHome matches a repository path recorded under a home directory, on this machine or another
+// (the logs sync between machines): /home/<user>/, /var/home/<user>/, or /Users/<user>/.
+var otherHome = regexp.MustCompile(`^/(?:home|var/home|Users)/[^/]+/(.+)$`)
+
+// localRepo is recorded repository path p on this machine: p itself when it is a directory here,
+// else the same path below this machine's home when p was under a home directory (a session
+// recorded on another machine, /home/jdoe/code/x for ~/code/x), and that is a directory here.
+func (a *app) localRepo(p string) (string, bool) {
+	if st, err := os.Stat(p); err == nil && st.IsDir() {
+		return p, true
+	}
+	m := otherHome.FindStringSubmatch(path.Clean(p))
+	if m == nil || a.env.Home == "" {
+		return "", false
+	}
+	q := filepath.Join(a.env.Home, filepath.FromSlash(m[1]))
+	if st, err := os.Stat(q); err == nil && st.IsDir() {
+		return q, true
+	}
+	return "", false
 }
 
 // importClaudeHistory adds Claude Code's v2 conversations to v3's history: each transcript
 // (projects/-workspace/<session>.jsonl, and its <session>/ directory) whose v2 session record
-// names a tier above 1 and repositories that are on this machine, into that tier and repository
-// set. The rest stays in v2's agent home.
+// names a tier above 1 and repositories that are on this machine (at the same place below the home,
+// for a session recorded on another machine), into that tier and repository set. The rest stays in
+// v2's agent home, and the summary says why.
 func (a *app) importClaudeHistory(agentHome string) {
 	proj := filepath.Join(agentHome, "claude", "projects", "-workspace")
 	if _, err := os.Stat(proj); err != nil {
@@ -260,6 +287,8 @@ func (a *app) importClaudeHistory(agentHome string) {
 		key  string
 	}
 	where := map[string]dest{}
+	// why a recorded conversation stays (leftReasons)
+	why := map[string]string{}
 	logs, _ := filepath.Glob(filepath.Join(a.env.StateDir, "logs", "*", "session.json"))
 	for _, l := range logs {
 		b, err := os.ReadFile(l)
@@ -272,27 +301,34 @@ func (a *app) importClaudeHistory(agentHome string) {
 		}
 		tier, _ := strconv.Atoi(strings.Trim(fmt.Sprint(s.Tier), `"`))
 		if tier < 2 || tier > 3 {
+			why[s.AgentSessionID] = "at tier 1"
 			continue
 		}
 		if key, ok := a.historyKey(s.Repos); ok {
 			where[s.AgentSessionID] = dest{tier, key}
+		} else {
+			why[s.AgentSessionID] = "whose repositories are not on this machine"
 		}
 	}
 	files, _ := filepath.Glob(filepath.Join(proj, "*.jsonl"))
 	groups := map[dest][]string{}
-	left := 0
+	left := map[string]int{}
 	for _, f := range files {
 		id := strings.TrimSuffix(filepath.Base(f), ".jsonl")
 		d, ok := where[id]
 		if !ok {
-			left++
+			w := why[id]
+			if w == "" {
+				w = "with no v2 session record"
+			}
+			left[w]++
 			continue
 		}
 		groups[d] = append(groups[d], id)
 	}
 	if len(groups) == 0 {
-		if left > 0 {
-			fmt.Fprintf(a.env.Stdout, "    Claude Code's %d v2 conversation(s) stay in ~/.sandbox/agent-home (tier 1, or repositories not on this machine).\n", left)
+		if n := leftTotal(left); n > 0 {
+			fmt.Fprintf(a.env.Stdout, "    Claude Code's %d v2 conversation(s) stay in ~/.sandbox/agent-home (%s).\n", n, leftReasons(left))
 		}
 		return
 	}
@@ -321,7 +357,30 @@ func (a *app) importClaudeHistory(agentHome string) {
 		}
 		imported += len(ids)
 	}
-	fmt.Fprintf(a.env.Stdout, "    %d conversation(s) imported; %d stay in ~/.sandbox/agent-home (tier 1, or repositories not on this machine).\n", imported, left)
+	if n := leftTotal(left); n > 0 {
+		fmt.Fprintf(a.env.Stdout, "    %d conversation(s) imported; %d stay in ~/.sandbox/agent-home (%s).\n", imported, n, leftReasons(left))
+	} else {
+		fmt.Fprintf(a.env.Stdout, "    %d conversation(s) imported.\n", imported)
+	}
+}
+
+func leftTotal(left map[string]int) int {
+	n := 0
+	for _, c := range left {
+		n += c
+	}
+	return n
+}
+
+// leftReasons is "2 at tier 1, 1 with no v2 session record, ...", in a fixed order.
+func leftReasons(left map[string]int) string {
+	var parts []string
+	for _, w := range []string{"at tier 1", "with no v2 session record", "whose repositories are not on this machine"} {
+		if left[w] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", left[w], w))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // tarHistory writes the transcripts ids of dir (each <id>.jsonl and its <id>/ tree) as a tar

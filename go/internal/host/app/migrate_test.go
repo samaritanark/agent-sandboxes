@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samaritanark/agent-sandboxes/go/internal/historysync"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/driver"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/syncgate"
 )
@@ -103,7 +104,7 @@ func TestMigrate(t *testing.T) {
 	for _, want := range []string{"==> Found a v2 install (agent homes in ~/.sandbox/agent-home; the Lima VM sandbox-vm)",
 		"Carried over as they are: 1 profile(s), 2 secret(s)", "these have none and are withheld:\n      JIRA\n",
 		"claude: run 'claude setup-token', then: sandbox onboard --agent claude", "codex:  sandbox onboard --agent codex",
-		"2 conversation(s) imported; 3 stay in ~/.sandbox/agent-home", "When you no longer need it: sandbox migrate --remove-v2"} {
+		"2 conversation(s) imported; 3 stay in ~/.sandbox/agent-home (1 at tier 1, 1 with no v2 session record, 1 whose repositories are not on this machine).", "When you no longer need it: sandbox migrate --remove-v2"} {
 		if !strings.Contains(o, want) {
 			t.Errorf("missing %q in\n%s", want, o)
 		}
@@ -199,4 +200,42 @@ func TestRemoveV2(t *testing.T) {
 		t.Errorf("%q", o3.String())
 	}
 	_ = exec.ErrNotFound
+}
+
+// TestMigrateOtherMachine: a session recorded on another machine (its home elsewhere) is imported
+// when the repository is at the same place below this machine's home, under the key a launch here
+// (and there) uses.
+func TestMigrateOtherMachine(t *testing.T) {
+	state, _, _ := v2Fixture(t)
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, "code", "narthex"), 0o755)
+	os.MkdirAll(filepath.Join(home, "code", "cilium"), 0o755)
+	proj := filepath.Join(state, "agent-home", "claude", "projects", "-workspace")
+	for id, repos := range map[string]string{
+		"66666666-6666-4666-8666-666666666666": `["/home/jdoe/code/narthex/"]`,
+		"77777777-7777-4777-8777-777777777777": `["/Users/jdoe/code/narthex","/var/home/jdoe/code/cilium"]`,
+		"88888888-8888-4888-8888-888888888888": `["/home/jdoe/code/not-here"]`,
+		"99999999-9999-4999-8999-999999999999": `["/srv/code/narthex"]`,
+	} {
+		os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(id), 0o600)
+		os.MkdirAll(filepath.Join(state, "logs", "ses-"+id[:4]), 0o700)
+		os.WriteFile(filepath.Join(state, "logs", "ses-"+id[:4], "session.json"),
+			[]byte(`{"agent":"claude","tier":2,"repos":`+repos+`,"agent_session_id":"`+id+`"}`), 0o600)
+	}
+	tr := &importTransport{fakeTransport: fakeTransport{release: goodRelease}, imports: map[string][]string{}}
+	var out bytes.Buffer
+	a := &app{env: Env{Driver: &driver.Mock{State: driver.Running}, Transport: tr, Stdout: &out, Stderr: &out,
+		StateDir: state, Home: home}, ctx: context.Background()}
+	a.importClaudeHistory(filepath.Join(state, "agent-home"))
+	one := historysync.ID(historysync.HomeIdentity("code/narthex"))
+	two := historysync.Key([]string{one, historysync.ID(historysync.HomeIdentity("code/cilium"))})
+	if got := strings.Join(tr.imports["claude 2 "+one], ","); !strings.Contains(got, "66666666-6666-4666-8666-666666666666.jsonl") {
+		t.Errorf("one repository from another machine: %q (%v)", got, tr.imports)
+	}
+	if got := strings.Join(tr.imports["claude 2 "+two], ","); !strings.Contains(got, "77777777-7777-4777-8777-777777777777.jsonl") {
+		t.Errorf("two repositories from other homes: %q (%v)", got, tr.imports)
+	}
+	if !strings.Contains(out.String(), "3 whose repositories are not on this machine") {
+		t.Errorf("summary: %s", out.String())
+	}
 }

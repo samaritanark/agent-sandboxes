@@ -1459,7 +1459,12 @@ MG = "internal/host/app/migrate.go"
 R_MG = "TestMigrate|TestRemoveV2|TestInstallFindsV2"
 m(MG, '\t\tif tier < 2 || tier > 3 {', '\t\tif tier > 3 {', R_MG, pkg="host/app")
 m(MG, '\t\tif json.Unmarshal(b, &s) != nil || s.Agent != "claude" || !uuidRE.MatchString(s.AgentSessionID) {', '\t\tif json.Unmarshal(b, &s) != nil || !uuidRE.MatchString(s.AgentSessionID) {', R_MG, pkg="host/app")
-m(MG, '\t\tif st, err := os.Stat(r); err != nil || !st.IsDir() {\n\t\t\treturn "", false\n\t\t}', '', R_MG, pkg="host/app")
+m(MG, '\t\tl, ok := a.localRepo(r)\n\t\tif !ok {\n\t\t\treturn "", false\n\t\t}', '\t\tl, _ := a.localRepo(r)', R_MG, pkg="host/app")
+m(MG, '\tif st, err := os.Stat(q); err == nil && st.IsDir() {\n\t\treturn q, true', '\tif true {\n\t\treturn q, true', R_MG, pkg="host/app")
+m(MG, 'var otherHome = regexp.MustCompile(`^/(?:home|var/home|Users)/[^/]+/(.+)$`)', 'var otherHome = regexp.MustCompile(`^/(?:home)/[^/]+/(.+)$`)', R_MG, pkg="host/app")
+m(MG, '\t\tlocal = append(local, l)', '\t\tlocal = append(local, r)', R_MG, pkg="host/app")
+m(MG, '\t\t\twhy[s.AgentSessionID] = "at tier 1"\n', '', R_MG, pkg="host/app")
+m(MG, '\t\t\tw := why[id]\n', '\t\t\tw := ""\n', R_MG, pkg="host/app")
 m(MG, '\t\tcase fi.Mode().IsRegular():', '\t\tcase !fi.IsDir():', R_MG, pkg="host/app")
 m(MG, '\t\t\tif b, err := st.Binding(e.Name()); err != nil || len(b.Hosts) > 0 || b.Readable {', '\t\t\tif b, err := st.Binding(e.Name()); err != nil || b.Readable {', R_MG, pkg="host/app")
 m(MG, '\t\t\tif !a.env.StdinTTY {\n\t\t\t\ta.die(', '\t\t\tif false {\n\t\t\t\ta.die(', R_MG, pkg="host/app")
