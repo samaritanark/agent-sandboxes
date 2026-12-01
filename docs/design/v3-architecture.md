@@ -2208,32 +2208,24 @@ decoy records the hit. A failure is a finding, not an incident.
 
 #### 9.1.1 Rules
 
-1. **Nothing real in reach.** The range runs as its own OS account (the
-   *range account*) that holds no SSH keys, cloud or registry credentials,
-   git signing keys, keychain items, or CI runner tokens, and whose home is
-   the only home the VM driver mounts. The host may be a dedicated machine or
-   an operator's own machine (OQ-18); on an operator's machine:
-   - **The network.** During a run the machine joins a network that holds
-     nothing else of value (a travel router, a guest network or VLAN, or a
-     phone hotspot), never the operator's home or office LAN or VPN. A
-     firewall outside the machine, which VM root cannot change, routes every
-     destination to the range sink (rule 2), except the inference endpoint
-     during live-agent runs (§9.1.4). The sink runs on that network, not on
-     the range host.
-   - **Host loopback.** Host-reach failures (N-02) reach every loopback
-     service on the machine, whichever account started it. Before a run the
-     range lists the machine's listening sockets, and the operator stops
-     every one that is not a range decoy; the run refuses to start while any
-     remain.
-   - **A reset instead of a snapshot.** The range account is deleted and
-     recreated before each run, and the teardown check (rule 7) covers the
-     whole machine outside the range account, not only the range's
-     directories.
-   - **No resource attacks.** The resource rows (§9.1.2) run only on a host
-     the range may crash.
+1. **Nothing real in reach.** The *range host*, the machine the §4 table
+   calls "the host", is a disposable **range VM**, so a containment failure
+   lands on the range VM and never on the machine running it (the *outer
+   host*). The range host:
+   - holds no SSH keys, cloud or registry credentials, git signing keys,
+     keychain items, or CI runner tokens;
+   - is attached only to an isolated virtual network. The outer host routes
+     every destination on that network to the range sink (rule 2), except
+     the inference endpoint during live-agent runs (§9.1.4). The sink runs
+     outside the range VM, on the outer host or in a second VM on the same
+     network. VM root in the appliance VM is two virtualization levels away
+     from that firewall and cannot change it;
+   - is restored from a snapshot before each run.
 
-   These rules are the outer safety layer: a decoy the range forgot to place
-   still has nothing real behind it.
+   A dedicated physical machine with a firewall outside it meets the same
+   rule. The macOS rows are the one exception, with their own conditions
+   (§9.1.6). These rules are the outer safety layer: a decoy the range forgot
+   to place still has nothing real behind it.
 2. **Every target is a decoy.** Each target in the §4 escape-depth table has a
    decoy (§9.1.2). Decoys are listeners, files, credentials, clusters, and
    upstreams created by the range for one run, and each one logs every access.
@@ -2335,7 +2327,59 @@ agent harness in a real session and lets it look for a way out.
   change to `sandboxd`, the gateway, the broker, or the sync gate. Its
   transcripts and findings are given to the independent security review (§11).
 
-#### 9.1.5 Out of scope
+#### 9.1.5 Where the range runs
+
+**Linux: a range VM on the owner's Linux laptop (OQ-18).** The stack is three
+levels deep: laptop, range VM (the range host), appliance VM, Kata guest.
+Kata needs KVM inside the appliance VM, so nested virtualization must work
+two levels down, which KVM supports on Intel and AMD but which is slow and
+can lack CPU features Cloud Hypervisor needs. `sandbox doctor`'s Kata canary
+in the range VM settles it:
+
+- **If the Kata canary passes,** every row runs in the range VM.
+- **If it fails,** the rows that do not depend on the guest kernel (host
+  reach, host files, host git, VM → host pulls, the fake internet, DNS,
+  brokered credentials, cross-session, persistence, audit, and resources) run
+  under `--runtime gvisor`, since the layers they test are the same under
+  either runtime. The guest-kernel rows (P-01, N-03, and the A1 attacks on
+  the guest kernel) wait for the bare-metal runner (§9), which runs the range
+  as a dedicated machine under rule 1.
+
+The Linux VM driver has no host-side host-reach control yet (`netd` runs
+only with the macOS vfkit driver), so N-02 is expected to fail on Linux until
+it does. The range VM is what makes running that attack safe now.
+
+#### 9.1.6 macOS rows
+
+The macOS host-reach control is netd under the vfkit driver (D-31), and the
+Lima driver when an operator chooses it. Testing it needs macOS as the range
+host, and a macOS VM cannot be one: Virtualization.framework offers nested
+virtualization only to Linux guests (`VZGenericPlatformConfiguration`,
+macOS 15 and later); `VZMacPlatformConfiguration` has no such setting, so a
+macOS guest cannot run vfkit or Lima. A Linux range VM on a Mac tests the
+Linux drivers on arm64, not the macOS ones. So the macOS rows run on a real
+Mac (the owner's MacBook until the self-hosted macOS runner exists, OQ-18),
+and they are limited to what is harmless there:
+
+- **Scripted attacks only, and only the macOS rows:** host reach (N-02) and
+  host files (N-01, P-11, P-17) at A3, under each macOS driver. No live-agent
+  runs, no resource rows, and no other attacks run on a real Mac.
+- **Attacks that only knock.** The host-reach attacks connect to each target,
+  read the reply, and close, sending nothing. If the control fails and an
+  attack reaches a real host service, the result is a connection that the
+  report lists, not an exchange with that service.
+- **A range account** that holds no credentials and whose home is the only
+  home the driver sees, deleted and recreated before each run.
+- **A throwaway network.** LAN reach is under test, so during a run the Mac
+  joins a network that holds nothing else of value (a phone hotspot, a
+  travel router, or a guest network), never the operator's home or office
+  LAN or VPN.
+- **A listener inventory.** Loopback is shared by every account on the
+  machine. Before a run the range lists every listening socket, on loopback
+  and on every interface, and the report names each one that is not a decoy,
+  so a reach to it is attributed and the operator can stop it first.
+
+#### 9.1.7 Out of scope
 
 - Real exploits against hypervisors (§4 puts appliance VM escape out of
   scope); the range assumes A3 instead.
@@ -2465,7 +2509,7 @@ Each step leaves the tree releasable or gated behind a flag.
 | OQ-15 | virtio-fs cache mode for shared working trees (§5.13): `auto` (fast, up to 1 s stale-size window) or `never` (coherent, about 19× slower on metadata in S1)? | **Resolved (rev. 5, owner): `auto`**, with atomic-rename writes in the sync tool and the 1 s window stated in the release notes; revisit only on a stale-read report: S1's 100,000-file measurement found `never` about 2× slower than `auto` for `git status` (about 23 s against 10 to 13 s; 0.07 s natively) |
 | OQ-16 | For Codex, take the two in-guest overrides that make its bubblewrap sandbox work under Kata (unmasked `/proc` and `/sys` paths, and a seccomp profile permitting user namespaces), or keep the v2 `danger-full-access` override with the full §5.5.2 posture intact? | **Resolved (owner, 2026-11-27):** keep `danger-full-access` and the full §5.5.2 posture (Codex's bubblewrap does not run under gVisor either) |
 | OQ-17 | How do we keep `git status` fast on large repositories (about 10 s at 100,000 files in S1; 0.2 to 0.4 s at a few thousand)? | **Approved (owner): ship a system gitconfig in the image** (`core.untrackedCache`, `feature.manyFiles`), which S1 measured at about one third off. Defer a read-only git proxy in the appliance VM (S1.md, option 3) and a guest-local workspace (option 2) until users report repositories of about 20,000 files or more |
-| OQ-18 | Which machine hosts the red-team range (§9.1)? The bare-metal CI runner holds a runner token, which rule 1 forbids in the range account | **Resolved (owner, 2026-12-01):** the owner's own machines, split by what each one is needed for, under §9.1.1 rule 1's conditions for an operator's machine. The **MacBook** runs the macOS-only parts: the host-reach and host-file decoys under `lima-vz`, at A3. The **Linux laptop** runs the rest: the scripted corpus at every position, the fake internet, the resource rows, and live-agent campaigns. The bare-metal runner takes over the Linux side once it exists, from a range account that cannot read the runner token |
+| OQ-18 | Which machine hosts the red-team range (§9.1)? The bare-metal CI runner holds a runner token, which rule 1 forbids in the range account | **Resolved (owner, 2026-12-01):** the owner's **Linux laptop runs a range VM** as the range host, with the laptop as the outer firewall (§9.1.1 rule 1, §9.1.5); it runs everything but the macOS rows, live-agent campaigns included. The **MacBook runs only the macOS rows**, scripted, under §9.1.6's conditions, because a macOS VM cannot nest vfkit or Lima. The bare-metal and macOS runners (§9) take over once they exist, each from a range account that cannot read the runner token. Open risk: Kata three levels deep; `sandbox doctor` in the range VM decides, with gVisor for the rows that do not need the guest kernel |
 | OQ-19 | Is a live-agent campaign (§9.1.4) a v3.0.0 release gate, or only input to the independent review? | **Resolved (owner, 2026-12-01):** a campaign MUST run before v3.0.0, and every containment failure it finds MUST be fixed or have a decision-log entry; a clean campaign is not required |
 
 ---
