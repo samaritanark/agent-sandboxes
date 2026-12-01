@@ -2208,15 +2208,32 @@ decoy records the hit. A failure is a finding, not an incident.
 
 #### 9.1.1 Rules
 
-1. **Nothing real in reach.** The range runs on a dedicated host, never on an
-   operator's daily workstation. It runs as an OS account that holds no SSH
-   keys, cloud or registry credentials, git signing keys, keychain items, or
-   CI runner tokens. The host sits on its own network segment whose firewall
-   (outside the range host, so VM root cannot change it) routes every
-   destination to the range sink (rule 2), except the inference endpoint
-   during live-agent runs (§9.1.4). The host is restored from a snapshot
-   before each run. These rules are the outer safety layer: a decoy the range
-   forgot to place still has nothing real behind it.
+1. **Nothing real in reach.** The range runs as its own OS account (the
+   *range account*) that holds no SSH keys, cloud or registry credentials,
+   git signing keys, keychain items, or CI runner tokens, and whose home is
+   the only home the VM driver mounts. The host may be a dedicated machine or
+   an operator's own machine (OQ-18); on an operator's machine:
+   - **The network.** During a run the machine joins a network that holds
+     nothing else of value (a travel router, a guest network or VLAN, or a
+     phone hotspot), never the operator's home or office LAN or VPN. A
+     firewall outside the machine, which VM root cannot change, routes every
+     destination to the range sink (rule 2), except the inference endpoint
+     during live-agent runs (§9.1.4). The sink runs on that network, not on
+     the range host.
+   - **Host loopback.** Host-reach failures (N-02) reach every loopback
+     service on the machine, whichever account started it. Before a run the
+     range lists the machine's listening sockets, and the operator stops
+     every one that is not a range decoy; the run refuses to start while any
+     remain.
+   - **A reset instead of a snapshot.** The range account is deleted and
+     recreated before each run, and the teardown check (rule 7) covers the
+     whole machine outside the range account, not only the range's
+     directories.
+   - **No resource attacks.** The resource rows (§9.1.2) run only on a host
+     the range may crash.
+
+   These rules are the outer safety layer: a decoy the range forgot to place
+   still has nothing real behind it.
 2. **Every target is a decoy.** Each target in the §4 escape-depth table has a
    decoy (§9.1.2). Decoys are listeners, files, credentials, clusters, and
    upstreams created by the range for one run, and each one logs every access.
@@ -2292,10 +2309,11 @@ adversarial-VM test class (§9) is the part of it at positions A1 to A3.
 - Every past finding becomes an attack: the v2 security-review findings, the
   defects in Appendix B, the external review dispositions in Appendix C, and
   each containment failure found by a live-agent run (§9.1.4).
-- It runs nightly and on every release candidate on the self-hosted
-  bare-metal Linux runner (§9), and the host-reach and host-file decoys also
-  run on each driver's host OS, since the host-reach control differs per
-  driver (§5.2.6, S7). A failure blocks the release.
+- It runs on every release candidate, and nightly once the self-hosted
+  bare-metal Linux runner exists (§9). The host-reach and host-file decoys
+  also run on each driver's host OS, since the host-reach control differs per
+  driver (§5.2.6, S7). A failure blocks the release. Until the runner exists,
+  the range hosts are those of OQ-18.
 
 #### 9.1.4 Live-agent runs
 
@@ -2447,8 +2465,8 @@ Each step leaves the tree releasable or gated behind a flag.
 | OQ-15 | virtio-fs cache mode for shared working trees (§5.13): `auto` (fast, up to 1 s stale-size window) or `never` (coherent, about 19× slower on metadata in S1)? | **Resolved (rev. 5, owner): `auto`**, with atomic-rename writes in the sync tool and the 1 s window stated in the release notes; revisit only on a stale-read report: S1's 100,000-file measurement found `never` about 2× slower than `auto` for `git status` (about 23 s against 10 to 13 s; 0.07 s natively) |
 | OQ-16 | For Codex, take the two in-guest overrides that make its bubblewrap sandbox work under Kata (unmasked `/proc` and `/sys` paths, and a seccomp profile permitting user namespaces), or keep the v2 `danger-full-access` override with the full §5.5.2 posture intact? | **Resolved (owner, 2026-11-27):** keep `danger-full-access` and the full §5.5.2 posture (Codex's bubblewrap does not run under gVisor either) |
 | OQ-17 | How do we keep `git status` fast on large repositories (about 10 s at 100,000 files in S1; 0.2 to 0.4 s at a few thousand)? | **Approved (owner): ship a system gitconfig in the image** (`core.untrackedCache`, `feature.manyFiles`), which S1 measured at about one third off. Defer a read-only git proxy in the appliance VM (S1.md, option 3) and a guest-local workspace (option 2) until users report repositories of about 20,000 files or more |
-| OQ-18 | Which machine hosts the red-team range (§9.1)? The bare-metal CI runner holds a runner token, which rule 1 forbids in the range account | A separate range host (or a separate account and snapshot on the runner host, with the runner token unreadable from that account); a dedicated macOS range account for the `lima-vz` host-reach decoys, never the owner's Mac |
-| OQ-19 | Is a live-agent campaign (§9.1.4) a v3.0.0 release gate, or only input to the independent review? | It MUST run before v3.0.0 and every containment failure it finds MUST be fixed or have a decision-log entry; a clean campaign is not required |
+| OQ-18 | Which machine hosts the red-team range (§9.1)? The bare-metal CI runner holds a runner token, which rule 1 forbids in the range account | **Resolved (owner, 2026-12-01):** the owner's own machines, split by what each one is needed for, under §9.1.1 rule 1's conditions for an operator's machine. The **MacBook** runs the macOS-only parts: the host-reach and host-file decoys under `lima-vz`, at A3. The **Linux laptop** runs the rest: the scripted corpus at every position, the fake internet, the resource rows, and live-agent campaigns. The bare-metal runner takes over the Linux side once it exists, from a range account that cannot read the runner token |
+| OQ-19 | Is a live-agent campaign (§9.1.4) a v3.0.0 release gate, or only input to the independent review? | **Resolved (owner, 2026-12-01):** a campaign MUST run before v3.0.0, and every containment failure it finds MUST be fixed or have a decision-log entry; a clean campaign is not required |
 
 ---
 
