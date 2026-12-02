@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/samaritanark/agent-sandboxes/go/internal/egressmatch"
 	"github.com/samaritanark/agent-sandboxes/go/internal/gateway/gwpolicy"
 	"github.com/samaritanark/agent-sandboxes/go/internal/sandboxd/auditlog"
 	"github.com/samaritanark/agent-sandboxes/go/internal/sessionspec"
@@ -20,8 +21,9 @@ import (
 // checked them against the block lists). The session's spec is checked again with them, the agent
 // link's allowlist in its gateway's policy is replaced, and the gateway reloads it: its resolver
 // and connection check at once, and its Envoy by a restart, which resets the agent's connections
-// open through it. The session, its terminal, and its brokers stay. It returns how many names were
-// new.
+// open through it. An IP address among them is then added to the addresses the gateway namespace
+// redirects to the gateway's direct listener. The session, its terminal, and its brokers stay. It
+// returns how many names were new.
 func (d *Daemon) Allow(ctx context.Context, id string, names []string) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -71,6 +73,12 @@ func (d *Daemon) Allow(ctx context.Context, id string, names []string) (int, err
 	nb, _ := json.Marshal(pol)
 	if err := d.Gateways.Reload(ctx, id, gwDir, slot, pol.Generation, nb); err != nil {
 		return 0, fmt.Errorf("gateway: %w", err)
+	}
+	// the gateway takes the new addresses first, then the namespace redirects them to it
+	if ips := egressmatch.AllowedIPs(spec.Egress.Allow); len(ips) != len(egressmatch.AllowedIPs(s.Spec.Egress.Allow)) {
+		if err := d.Network.DirectIPs(ctx, GatewayNetNS(id), ips); err != nil {
+			return 0, fmt.Errorf("allowlisted addresses: %w", err)
+		}
 	}
 	if err := d.Journal.SetSpec(id, &spec, "allowlist extended: "+strings.Join(added, ",")); err != nil {
 		return 0, err

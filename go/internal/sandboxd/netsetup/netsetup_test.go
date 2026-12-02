@@ -43,6 +43,56 @@ func TestGatewayRules(t *testing.T) {
 	}
 }
 
+// TestDirectRules: with a direct port, the agent's TCP to an allowlisted address on its egress
+// ports is redirected to the gateway's direct listener, which takes nothing else; the script that
+// replaces the addresses flushes the set whole.
+func TestDirectRules(t *testing.T) {
+	s := session()
+	if strings.Contains(GatewayRules(s), "direct4") {
+		t.Error("direct rules without a direct port")
+	}
+	s.DirectPort, s.DirectPorts = 15001, []int{8443, 443}
+	s.DirectIPs = []netip.Addr{netip.MustParseAddr("192.168.246.48"), netip.MustParseAddr("10.1.2.3")}
+	r := GatewayRules(s)
+	for _, want := range []string{"set direct4 { type ipv4_addr; elements = { 192.168.246.48, 10.1.2.3 }; }",
+		"type nat hook prerouting priority dstnat; policy accept;",
+		"ip saddr 10.200.0.2 ip daddr @direct4 tcp dport { 443, 8443 } counter dnat ip to 10.200.0.1:15001",
+		"ip daddr 10.200.0.1 tcp dport 15001 ct status dnat accept"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("rules lack %q:\n%s", want, r)
+		}
+	}
+	if strings.Index(r, "ct status dnat accept") > strings.Index(r, `log prefix "sbx s-net drop "`) {
+		t.Error("the direct port is accepted after the drop")
+	}
+	s.DirectIPs = nil
+	if r := GatewayRules(s); !strings.Contains(r, "set direct4 { type ipv4_addr; }") {
+		t.Errorf("an empty set:\n%s", r)
+	}
+	sc, err := DirectIPsScript([]netip.Addr{netip.MustParseAddr("192.168.246.48")})
+	if err != nil || sc != "flush set inet sbx direct4\nadd element inet sbx direct4 { 192.168.246.48 }\n" {
+		t.Errorf("script %q %v", sc, err)
+	}
+	if sc, _ := DirectIPsScript(nil); sc != "flush set inet sbx direct4\n" {
+		t.Errorf("empty script %q", sc)
+	}
+	if _, err := DirectIPsScript([]netip.Addr{netip.MustParseAddr("::1")}); err == nil {
+		t.Error("an IPv6 address was accepted")
+	}
+	for _, bad := range []func(*Session){
+		func(s *Session) { s.DirectPort = 443 },
+		func(s *Session) { s.DirectPorts = nil },
+		func(s *Session) { s.DirectIPs = []netip.Addr{netip.MustParseAddr("2001:db8::1")} },
+	} {
+		x := session()
+		x.DirectPort, x.DirectPorts = 15001, []int{443}
+		bad(&x)
+		if err := Up(context.Background(), &logRunner{}, x); err == nil {
+			t.Errorf("a bad direct setup was accepted: %+v", x)
+		}
+	}
+}
+
 type logRunner struct{ cmds []string }
 
 func (l *logRunner) Run(_ context.Context, stdin string, name string, args ...string) (string, error) {
@@ -117,6 +167,7 @@ func TestOnLinux(t *testing.T) {
 	s := session()
 	s.Uplink = 4000
 	s.BlockCIDRs = []string{"169.254.0.0/16"}
+	s.DirectPort, s.DirectPorts, s.DirectIPs = 15001, []int{443, 8443}, []netip.Addr{netip.MustParseAddr("192.0.2.10")}
 	res, _ := sh(t, `awk '/^nameserver/{print $2; exit}' /run/systemd/resolve/resolv.conf`)
 	s.Resolvers = []netip.Addr{netip.MustParseAddr(res)}
 	for _, ns := range []string{s.GatewayNS, s.Links[0].NS, s.Links[1].NS} {
@@ -180,6 +231,48 @@ while True:
 	if out, err := sh(t, gw+`timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' && echo ok`); err != nil {
 		t.Errorf("the gateway cannot reach the internet: %s %v", out, err)
 	}
+	// an allowlisted address: the agent's connection to it reaches the direct listener, which
+	// recovers the address it was made to (SO_ORIGINAL_DST, as Envoy's original_dst does)
+	go sh(t, gw+`timeout 20 python3 -c '
+import socket, struct
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("10.200.0.1", 15001)); s.listen()
+while True:
+    c,_=s.accept()
+    try:
+        d=c.getsockopt(socket.SOL_IP, 80, 16); c.send(("%s:%d\n" % (socket.inet_ntoa(d[4:8]), struct.unpack(">H", d[2:4])[0])).encode())
+    except OSError:
+        c.send(b"none\n")
+    c.close()
+'`)
+	sh(t, "sleep 1")
+	direct := func(addr string) (string, error) {
+		return sh(t, ag+`timeout 3 bash -c 'exec 3<>/dev/tcp/`+addr+`; head -1 <&3'`)
+	}
+	for addr, want := range map[string]string{"192.0.2.10/443": "192.0.2.10:443", "192.0.2.10/8443": "192.0.2.10:8443"} {
+		if out, err := direct(addr); err != nil || out != want {
+			t.Errorf("allowlisted %s: %q %v", addr, out, err)
+		}
+	}
+	for _, addr := range []string{"192.0.2.11/443", "192.0.2.10/22", "10.200.0.1/15001"} {
+		if out, err := direct(addr); err == nil {
+			t.Errorf("%s: reachable (%s)", addr, out)
+		}
+	}
+	if out, err := sh(t, dep+`timeout 3 bash -c 'exec 3<>/dev/tcp/192.0.2.10/443; head -1 <&3'`); err == nil {
+		t.Errorf("the dependency reached the agent's allowlisted address (%s)", out)
+	}
+	// sandbox allow: the set is replaced whole
+	sc, _ := DirectIPsScript([]netip.Addr{netip.MustParseAddr("192.0.2.11")})
+	if _, err := (execRunner{}).Run(context.Background(), sc, "ip", "netns", "exec", s.GatewayNS, "nft", "-f", "-"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := direct("192.0.2.11/443"); err != nil || out != "192.0.2.11:443" {
+		t.Errorf("an address added later: %q %v", out, err)
+	}
+	if out, err := direct("192.0.2.10/443"); err == nil {
+		t.Errorf("a replaced address is still reachable (%s)", out)
+	}
+
 	// the refusals came from the rules, not from closed ports: their counters moved
 	fired := regexp.MustCompile(`counter packets [1-9]`)
 	for _, c := range []string{gw + "nft list chain inet sbx forward", gw + "nft list chain inet sbx output", "nft list chain inet sandbox input"} {

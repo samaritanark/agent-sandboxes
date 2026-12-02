@@ -5,6 +5,11 @@
 // (egressmatch).
 // A connection with no SNI is denied; so is everything while no policy is loaded. Envoy is
 // configured to fail closed if this service cannot answer.
+//
+// A connection to an allowlisted IP address (the gateway's direct listener) arrives with the
+// address it was made to as its destination, not a gateway address: it is decided by the policy of
+// the link whose microVM made it (its source, Policy.Peer), if that link takes direct connections,
+// with egressmatch.DecideIP.
 package authz
 
 import (
@@ -23,12 +28,17 @@ import (
 type Policy struct {
 	Allow        []string
 	BlockDomains []string
+	// Peer is the link's microVM address, and Direct whether the link's connections to
+	// allowlisted IP addresses are taken (the agent's link only)
+	Peer   netip.Addr
+	Direct bool
 }
 
 // Decision is one check's outcome, for the audit log.
 type Decision struct {
 	Link    netip.Addr // the gateway address the connection came in on
 	SNI     string
+	Dest    netip.Addr // a direct connection's destination (an allowlisted address), else invalid
 	Allowed bool
 	Reason  string
 }
@@ -65,10 +75,44 @@ func (s *Server) Decide(link netip.Addr, sni string) Decision {
 	return d
 }
 
+// DecideDirect is the check for a connection from the microVM at src to the address dst (not a
+// gateway address).
+func (s *Server) DecideDirect(src, dst netip.Addr) Decision {
+	d := Decision{Dest: dst, Reason: "no policy for this link"}
+	m := s.policies.Load()
+	if m == nil {
+		return d
+	}
+	for link, p := range *m {
+		if p.Peer != src || !src.IsValid() {
+			continue
+		}
+		d.Link = link
+		switch {
+		case !p.Direct:
+			d.Reason = "no direct connections on this link"
+		case !egressmatch.DecideIP(dst, p.Allow, p.BlockDomains):
+			d.Reason = "address not allowed"
+		default:
+			d.Allowed, d.Reason = true, "allowed"
+		}
+		return d
+	}
+	return d
+}
+
 // Check answers Envoy.
 func (s *Server) Check(_ context.Context, req *authv3.CheckRequest) (*authv3.CheckResponse, error) {
-	link, _ := netip.ParseAddr(req.GetAttributes().GetDestination().GetAddress().GetSocketAddress().GetAddress())
-	d := s.Decide(link.Unmap(), req.GetAttributes().GetTlsSession().GetSni())
+	attrs := req.GetAttributes()
+	link, _ := netip.ParseAddr(attrs.GetDestination().GetAddress().GetSocketAddress().GetAddress())
+	link = link.Unmap()
+	var d Decision
+	if m := s.policies.Load(); m != nil && (*m)[link] == nil && link.IsValid() {
+		src, _ := netip.ParseAddr(attrs.GetSource().GetAddress().GetSocketAddress().GetAddress())
+		d = s.DecideDirect(src.Unmap(), link)
+	} else {
+		d = s.Decide(link, attrs.GetTlsSession().GetSni())
+	}
 	if s.Record != nil {
 		s.Record(d)
 	}

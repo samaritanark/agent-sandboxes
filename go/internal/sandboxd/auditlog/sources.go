@@ -44,7 +44,8 @@ func Flow(line []byte) (typ string, rec map[string]any, ok bool) {
 		}
 		return "request", rec, true
 	}
-	for _, k := range []string{"start", "sni", "port", "upstream", "sent", "received", "duration_ms", "dependency"} {
+	// destination: a connection to an allowlisted IP address (the gateway's direct listener)
+	for _, k := range []string{"start", "sni", "destination", "port", "upstream", "sent", "received", "duration_ms", "dependency"} {
 		if v, ok := in[k]; ok && v != nil && v != "-" {
 			rec[k] = v
 		}

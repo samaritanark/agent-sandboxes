@@ -185,6 +185,36 @@ func refusalCases() map[string]func(*Spec) {
 		"endpoint any":            func(s *Spec) { s.Egress.HostEndpoints = []HostEndpoint{{"0.0.0.0", 80}} },
 		"endpoint port":           func(s *Spec) { s.Egress.HostEndpoints = []HostEndpoint{{"10.0.0.1", 0}} },
 		"credential in audit":     func(s *Spec) { s.Audit["note"] = "sk-ant-api03-abcdefghijklmnop" },
+		"ip v6":                   func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "2001:db8::1") },
+		"ip loopback":             func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "127.0.0.1") },
+		"ip link-local":           func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "169.254.169.254") },
+		"ip unspecified":          func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "0.0.0.0") },
+		"ip broadcast":            func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "255.255.255.255") },
+		"ip multicast":            func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "224.0.0.1") },
+		"ip gateway link":         func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "10.200.0.1") },
+		"ip uplink":               func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "10.201.0.1") },
+		"ip in blocked cidr": func(s *Spec) {
+			s.Egress.BlockCIDRs = append(s.Egress.BlockCIDRs, "192.168.246.0/24")
+			s.Egress.Allow = append(s.Egress.Allow, "192.168.246.48")
+		},
+		"ip for a dependency": func(s *Spec) { s.Dependencies[0].Egress.Allow = []string{"192.168.246.48"} },
+		"binding to an ip": func(s *Spec) {
+			s.Egress.Allow = append(s.Egress.Allow, "192.168.246.48")
+			s.Bindings[0].Hosts = []string{"192.168.246.48"}
+		},
+		"numeric name":           func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "010.0.0.1") },
+		"numeric short name":     func(s *Spec) { s.Egress.Allow = append(s.Egress.Allow, "1.2.3") },
+		"extra port direct":      func(s *Spec) { s.Egress.ExtraPorts = []int{GatewayDirectPort} },
+		"dependency port direct": func(s *Spec) { s.Dependencies[0].Port = GatewayDirectPort },
+	}
+}
+
+// TestIPAllowlistEntry: an IPv4 address the session may reach is a valid agent allowlist entry.
+func TestIPAllowlistEntry(t *testing.T) {
+	s := good()
+	s.Egress.Allow = append(s.Egress.Allow, "192.168.246.48", "140.82.112.3")
+	if err := s.Validate(Options{}); err != nil {
+		t.Fatal(err)
 	}
 }
 

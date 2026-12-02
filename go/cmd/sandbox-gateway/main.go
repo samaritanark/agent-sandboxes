@@ -103,7 +103,8 @@ func run() error {
 	authzPolicies := func(p *gwpolicy.Policy) {
 		pols := map[netip.Addr]*authz.Policy{}
 		for _, l := range p.Links {
-			pols[l.Listen] = &authz.Policy{Allow: l.Allow, BlockDomains: l.BlockDomains}
+			// the link's microVM is the address after its gateway's (netsetup.LinkAddrs)
+			pols[l.Listen] = &authz.Policy{Allow: l.Allow, BlockDomains: l.BlockDomains, Peer: l.Listen.Next(), Direct: l.DirectPort != 0}
 		}
 		az.SetPolicies(pols)
 	}
@@ -138,7 +139,7 @@ func run() error {
 		conf := envoyconf.Config{AuthzSocket: sock, AdminSocket: filepath.Join(*dir, "admin.sock"), Resolvers: p.Resolvers,
 			AccessLog: filepath.Join(*dir, "connections.log"), UpstreamCAs: p.UpstreamCAs}
 		for _, l := range p.Links {
-			el := envoyconf.Link{Addr: l.Listen, Ports: l.Ports, Allow: l.Allow, BlockDomains: l.BlockDomains, BrokerSocket: brokerSockets[len(conf.Links)]}
+			el := envoyconf.Link{Addr: l.Listen, Ports: l.Ports, Allow: l.Allow, BlockDomains: l.BlockDomains, BrokerSocket: brokerSockets[len(conf.Links)], DirectPort: l.DirectPort}
 			for _, ic := range l.Intercept {
 				ei := envoyconf.Intercept{Name: ic.Name, CertChain: ic.CertChain, PrivateKey: ic.PrivateKey, SDS: ic.SDS, Rules: l.L7}
 				if k := ic.Kube; k != nil {

@@ -145,6 +145,32 @@ by a restart. The session and your terminal stay; connections the agent had open
 are reset (the agent's next request opens a new one). The session's record lists the added domains
 and its audit log has an `allowlist_extended` event.
 
+## Allowing an IP address
+
+A host with no DNS name (a test VM, a lab box) can go on the allowlist by its IPv4 address, anywhere
+a domain can: `--allow-domain`, `extra_allowed_domains:`, or `sandbox allow`.
+
+```
+sandbox allow <SESSION_ID> --add-domain 192.168.246.48
+```
+
+The agent then connects to that address directly. The session's gateway takes the connection, checks
+the address against the allowlist and the block lists, and forwards it unchanged, so anything over
+TCP works, not only TLS: SSH to a server listening on 443 works without any change to the network
+rules by hand.
+
+- **Ports.** 443, plus any extra egress ports the session declares, as for a domain.
+- **IPv4 only.** An IPv6 address is refused.
+- **The block lists still apply.** An address inside a `blocked_cidrs:` range is refused when you
+  add it, and the gateway refuses it again on every connection. Loopback, link-local (cloud
+  metadata at 169.254.169.254 included), multicast, and the sandbox's own network addresses are never
+  allowed.
+- **The agent's own allowlist only.** A profile dependency cannot be given an IP address.
+- **No name checks.** An address has no name to check against `blocked_domains:`, and nothing
+  resolves it, so an allowlisted address is reachable whatever name it might have. Allow the address
+  you mean, not a range's worth of guesses. Each connection is recorded in the session's flows with
+  the address it went to.
+
 ## Rules for a domain's requests
 
 An allowlisted domain is reachable for any method and path. To limit what the agent may do there

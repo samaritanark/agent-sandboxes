@@ -95,7 +95,7 @@ sandbox run [OPTIONS]
   --repo <PATH>                     required for tier 2 and 3; repeatable. One repo
                                     is mounted at /workspace; several at
                                     /workspace/<basename>
-  --allow-domain <DOMAIN>           repeatable; the block list still applies
+  --allow-domain <DOMAIN|IPv4>      repeatable; the block list still applies
   --base-url <URL>                  opencode's endpoint (overrides OPENCODE_BASE_URL)
   --infra-token <[NAME=]PATH>       tier 3; brokered to the --infra-endpoint hosts
                                     as $INFRA_TOKEN or $INFRA_TOKEN_<NAME>
@@ -157,7 +157,9 @@ this page says otherwise.
 - **`flows`** reads the gateway's records, not Hubble.
 - **`allow`** widens a running session as before; its gateway restarts Envoy to
   take the new allowlist, which resets the agent's open connections (the session
-  stays).
+  stays). An IPv4 address works as an entry, here and in `--allow-domain`: the
+  agent reaches it directly over TCP on 443 and the declared extra ports (v2
+  wrote it into the network policy as a name, which never matched).
 - **`status`** reports the VM; there is no cluster to report.
 - **`rebuild`** builds the agent images inside the VM. Each image is recorded by
   digest, and `image-builds.log` records the digest rather than the agent's

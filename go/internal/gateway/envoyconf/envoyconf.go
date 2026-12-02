@@ -18,6 +18,16 @@
 //
 // A name with L7 rules is intercepted instead (intercept.go): its own chain terminates TLS and
 // applies the rules per request. Credential injection (5.9) comes later.
+//
+// An allowlisted IP address is reached by address, not by name, and needs no TLS (SSH on 443
+// works): sandboxd's nftables redirect the agent's connections to such an address, on its egress
+// ports, to the link's direct listener (Link.DirectPort). That listener recovers the address the
+// connection was made to (original_dst), and a chain matcher on it, mirroring egressmatch.DecideIP,
+// sends an allowlisted address to that address and port unchanged; anything else, the gateway's
+// own address included, is refused like any other connection. The connection check runs on the
+// client's first bytes (network ext_authz), so a server that speaks first reaches the agent before
+// it: the redirect set and the matcher bound the address, and the check decides again. Blocked
+// CIDRs are refused on the namespace's output chain as for names.
 package envoyconf
 
 import (
@@ -41,6 +51,7 @@ type Link struct {
 	BlockDomains []string
 	Intercept    []Intercept // names whose TLS the gateway terminates (intercept.go)
 	BrokerSocket string      // this microVM's credential broker (ext_proc), "" for none
+	DirectPort   int         // the listener for allowlisted IP addresses, 0 for none
 }
 
 // Dep is a dependency the agent reaches through the gateway (design 5.8.6): the agent connects to
@@ -73,6 +84,12 @@ func (c Config) check() error {
 			return fmt.Errorf("envoyconf: link %d needs an address and ports", i)
 		}
 		seen := map[int]bool{}
+		if l.DirectPort != 0 {
+			if i != 0 || l.DirectPort < 1 || l.DirectPort > 65535 {
+				return fmt.Errorf("envoyconf: link %d: bad direct port %d (the agent's link only)", i, l.DirectPort)
+			}
+			seen[l.DirectPort], agent[l.DirectPort] = true, true
+		}
 		for _, p := range l.Ports {
 			if p < 1 || p > 65535 || seen[p] {
 				return fmt.Errorf("envoyconf: link %d: bad or repeated port %d", i, p)
@@ -207,7 +224,7 @@ func chainMatcher(allow, block []string, intercept []Intercept) obj {
 		}
 	}
 	for _, a := range allow {
-		if egressmatch.Normalize(a) != "" {
+		if _, ip := egressmatch.IPEntry(a); egressmatch.Normalize(a) != "" && !ip {
 			ms = append(ms, obj{"predicate": AllowPredicate(a), "on_match": chainAction("allowed")})
 		}
 	}
@@ -220,9 +237,13 @@ func chainMatcher(allow, block []string, intercept []Intercept) obj {
 // refusedFilters end a chain that must never connect anywhere: the check (which refuses and
 // records), then a proxy to a cluster with no endpoints, since Envoy needs a terminal filter.
 // Every refused connection is logged (the check itself never sees it: the proxy closes it first).
-func (c Config) refusedFilters() []obj {
+func (c Config) refusedFilters(direct bool) []obj {
 	tcp := obj{"stat_prefix": "refused", "cluster": "refused"}
-	c.accessLog(tcp, true)
+	if direct {
+		c.directAccessLog(tcp, true)
+	} else {
+		c.accessLog(tcp, true)
+	}
 	return []obj{c.authzFilter(), {"name": "envoy.filters.network.tcp_proxy", "typed_config": typed("envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy", tcp)}}
 }
 
@@ -262,6 +283,56 @@ func (c Config) depListener(d Dep) obj {
 	}
 }
 
+// directListener takes the connections sandboxd redirected to the link's allowlisted IP
+// addresses: the chain matcher on the original destination selects "direct" for an address
+// egressmatch.DecideIP allows; the proxy connects to that address and port, and the check decides
+// again on the client's first bytes.
+func (c Config) directListener(link Link) obj {
+	l := obj{
+		"name":                 fmt.Sprintf("direct_%s_%d", link.Addr, link.DirectPort),
+		"address":              obj{"socket_address": obj{"address": link.Addr.String(), "port_value": link.DirectPort}},
+		"listener_filters":     []obj{{"name": "envoy.filters.listener.original_dst", "typed_config": typed("envoy.extensions.filters.listener.original_dst.v3.OriginalDst", obj{})}},
+		"default_filter_chain": obj{"name": "refused", "filters": c.refusedFilters(true)},
+	}
+	var ms []obj
+	for _, a := range egressmatch.AllowedIPs(link.Allow) {
+		if !egressmatch.DecideIP(a, link.Allow, link.BlockDomains) {
+			continue
+		}
+		ms = append(ms, obj{"predicate": obj{"single_predicate": obj{
+			"input":       obj{"name": "destination_ip", "typed_config": typed("envoy.extensions.matching.common_inputs.network.v3.DestinationIPInput", obj{})},
+			"value_match": obj{"exact": a.String()},
+		}}, "on_match": chainAction("direct")})
+	}
+	if len(ms) > 0 {
+		tcp := obj{"stat_prefix": "direct", "cluster": "direct"}
+		c.directAccessLog(tcp, false)
+		l["filter_chain_matcher"] = obj{"matcher_list": obj{"matchers": ms}}
+		l["filter_chains"] = []obj{{"name": "direct", "filters": []obj{c.authzFilter(),
+			{"name": "envoy.filters.network.tcp_proxy", "typed_config": typed("envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy", tcp)}}}}
+	}
+	return l
+}
+
+// directAccessLog is accessLog for the direct listener: the address the connection was made to
+// rather than an SNI.
+func (c Config) directAccessLog(tcp obj, refused bool) {
+	if c.AccessLog == "" {
+		return
+	}
+	f := obj{
+		"start": "%START_TIME%", "destination": "%DOWNSTREAM_LOCAL_ADDRESS%",
+		"upstream": "%UPSTREAM_HOST%", "sent": "%BYTES_SENT%", "received": "%BYTES_RECEIVED%",
+		"duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%",
+	}
+	if refused {
+		f = obj{"start": "%START_TIME%", "destination": "%DOWNSTREAM_LOCAL_ADDRESS%", "refused": true}
+	}
+	tcp["access_log"] = []obj{{"name": "envoy.access_loggers.file", "typed_config": typed("envoy.extensions.access_loggers.file.v3.FileAccessLog", obj{
+		"path": c.AccessLog, "log_format": obj{"json_format": f},
+	})}}
+}
+
 func (c Config) listener(link Link, port int) (obj, error) {
 	filters := []obj{
 		c.authzFilter(),
@@ -282,11 +353,11 @@ func (c Config) listener(link Link, port int) (obj, error) {
 		"listener_filters_timeout":             "5s",
 		"continue_on_listener_filters_timeout": true,
 		// everything not on the allowlist: the check alone (it refuses and records); no lookup
-		"default_filter_chain": obj{"name": "refused", "filters": c.refusedFilters()},
+		"default_filter_chain": obj{"name": "refused", "filters": c.refusedFilters(false)},
 	}
 	if m := chainMatcher(link.Allow, link.BlockDomains, link.Intercept); m != nil {
 		l["filter_chain_matcher"] = m
-		chains := []obj{{"name": "blocked", "filters": c.refusedFilters()}, {"name": "allowed", "filters": filters}}
+		chains := []obj{{"name": "blocked", "filters": c.refusedFilters(false)}, {"name": "allowed", "filters": filters}}
 		for _, ic := range link.Intercept {
 			ch, err := c.interceptChain(link, ic, port)
 			if err != nil {
@@ -326,6 +397,9 @@ func (c Config) Bootstrap() ([]byte, error) {
 			}
 			listeners = append(listeners, ln)
 		}
+		if l.DirectPort != 0 {
+			listeners = append(listeners, c.directListener(l))
+		}
 	}
 	for _, d := range c.Deps {
 		listeners = append(listeners, c.depListener(d))
@@ -341,6 +415,9 @@ func (c Config) Bootstrap() ([]byte, error) {
 			"load_assignment": obj{"cluster_name": "authz", "endpoints": []obj{{"lb_endpoints": []obj{{"endpoint": obj{"address": obj{"pipe": obj{"path": c.AuthzSocket}}}}}}}},
 		},
 		{"name": "refused", "type": "STATIC", "connect_timeout": "1s", "load_assignment": obj{"cluster_name": "refused"}},
+		// the direct listener's: the address and port the connection was made to, which only an
+		// allowlisted address reaches (its chain matcher)
+		{"name": "direct", "type": "ORIGINAL_DST", "lb_policy": "CLUSTER_PROVIDED", "connect_timeout": fmt.Sprintf("%ds", timeout)},
 		{
 			"name":            "upstream",
 			"connect_timeout": fmt.Sprintf("%ds", timeout),

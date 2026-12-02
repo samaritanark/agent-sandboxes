@@ -68,6 +68,15 @@ func (network) HostEndpoints(ctx context.Context, eps []netsetup.HostEndpoint) e
 	return err
 }
 
+func (network) DirectIPs(ctx context.Context, gatewayNS string, ips []netip.Addr) error {
+	script, err := netsetup.DirectIPsScript(ips)
+	if err != nil {
+		return err
+	}
+	_, err = execRunner{}.Run(ctx, script, "ip", "netns", "exec", gatewayNS, "nft", "-f", "-")
+	return err
+}
+
 // upstreamResolvers is the VM's upstream DNS (systemd-resolved's real servers, not its stub,
 // which a gateway namespace cannot reach).
 func upstreamResolvers() ([]netip.Addr, error) {

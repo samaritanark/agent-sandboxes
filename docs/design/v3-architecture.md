@@ -1313,6 +1313,23 @@ answers absolute names directly, so v2's `ndots:1` workaround is unnecessary.
    TLS-intercepting proxy when configured.
 7. TCP 443 by default; other ports only when declared (parity with v2's
    443-only `toFQDNs`). Plain HTTP and non-TCP egress are denied.
+   **Allowlisted IP addresses** (an IPv4 address as an allowlist entry, for a
+   host with no name) are the one exception to items 1 and 3's SNI check:
+   nftables in the gateway namespace redirect the agent's TCP to such an
+   address, on its egress ports, to the gateway's direct listener
+   (`sessionspec.GatewayDirectPort`); Envoy recovers the original destination
+   (`original_dst`), matches it against the allowlist's addresses, and forwards
+   the bytes unchanged to that address and port, TLS or not. The connection
+   check (deciding by the connection's source microVM and destination) runs on
+   the client's first bytes, as Envoy's network `ext_authz` does; a server that
+   speaks first (SSH) can reach the agent before then, so the nftables set and
+   the matcher are what bound the address, and the check is the second opinion
+   (measured with real Envoy, `direct_e2e_test.go`, 2026-12-01). The blocked-CIDR rule of item 2 applies on `output` as for names. An
+   address matches no name, so the resolver never answers for it and no SNI
+   selects it. Only the agent's link takes direct connections; the spec refuses
+   an address for a dependency, IPv6, loopback, link-local, multicast, the
+   session network's own ranges, and any address inside a blocked CIDR. v2 wrote
+   such an entry into `toFQDNs`, where it never matched (issue #124).
 8. Fail closed: if the gateway, resolver, or broker is down, unconfigured, or
    cannot evaluate a mandatory rule, the request or session has no egress.
 9. Protocol edge cases (each has an adversarial test, §9):
@@ -1413,7 +1430,8 @@ form.
 
 `sandbox allow <id> --add-domain` keeps its v2 semantics (add-only, audited,
 no restart, in-flight connections preserved) by updating the session
-gateway's configuration.
+gateway's configuration. An added IP address (§5.8.4 item 7) reaches the
+gateway's policy first, then the gateway namespace's redirected addresses.
 
 #### 5.8.9 Split DNS and corporate networks
 

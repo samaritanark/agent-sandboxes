@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/l7"
 )
@@ -23,6 +24,9 @@ type Link struct {
 	Intercept    []Intercept `json:"intercept,omitempty"`
 	L7           []l7.Rule   `json:"l7,omitempty"` // the org baseline and the microVM's own rules
 	Bindings     []Binding   `json:"bindings,omitempty"`
+	// DirectPort is where the gateway takes this link's connections to allowlisted IP addresses
+	// (sandboxd redirects them there; sessionspec.GatewayDirectPort), 0 for none
+	DirectPort int `json:"direct_port,omitempty"`
 }
 
 // Binding is a brokered credential of the link's microVM, without its value: the value reaches
@@ -129,6 +133,9 @@ func Decode(b []byte) (*Policy, error) {
 	for _, l := range p.Links {
 		if !l.Listen.IsValid() || len(l.Ports) == 0 {
 			return nil, errors.New("gateway policy: every link needs an address and ports")
+		}
+		if l.DirectPort < 0 || l.DirectPort > 65535 || slices.Contains(l.Ports, l.DirectPort) {
+			return nil, fmt.Errorf("gateway policy: bad direct port %d", l.DirectPort)
 		}
 		for _, r := range l.L7 {
 			if err := r.Validate(); err != nil {

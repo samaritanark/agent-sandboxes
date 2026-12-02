@@ -58,6 +58,10 @@ func TestBootstrap(t *testing.T) {
 		func(c *Config) { c.Links = nil },
 		func(c *Config) { c.Deps[0].Port = 443 },
 		func(c *Config) { c.Deps = append(c.Deps, Dep{Name: "db2", Port: 5432, Addr: c.Deps[0].Addr}) },
+		func(c *Config) { c.Links[0].DirectPort = 6443 },
+		func(c *Config) { c.Links[0].DirectPort = 5432 },
+		func(c *Config) { c.Links[0].DirectPort = 70000 },
+		func(c *Config) { c.Links[1].DirectPort = 15001 },
 	} {
 		x := cfg(t)
 		c(&x)
@@ -131,7 +135,7 @@ func eval(t *testing.T, p obj, sni string) bool {
 // TestChainMatcher checks the Envoy matcher against egressmatch, the rules the check and the
 // resolver use: a name reaches the "allowed" chain exactly when egressmatch.Decide allows it.
 func TestChainMatcher(t *testing.T) {
-	allow := []string{"*.github.com", "github.com", "api.anthropic.com", "*.pastebin.com", "**.example.org", "blocked.net", "**.corp.com", "*.a-b.io"}
+	allow := []string{"*.github.com", "github.com", "api.anthropic.com", "*.pastebin.com", "**.example.org", "blocked.net", "**.corp.com", "*.a-b.io", "192.168.246.48"}
 	block := []string{"*.gist.github.com", "raw.github.com", "*pastebin.com", "blocked.net", "ngrok.example.org.*", "*.deep.a.corp.com", "*-evil.corp.com", "Upper.Example.org."}
 	m := chainMatcher(allow, block, nil)
 	names := []string{"", ".", "github.com", "api.github.com", "a.b.github.com", "gist.github.com", "x.gist.github.com", "raw.github.com",
@@ -139,7 +143,7 @@ func TestChainMatcher(t *testing.T) {
 		"example.org", "a.example.org", "a.b.c.example.org", "ngrok.example.org", "ngrok.example.org.x", "ngrok.example.orgx",
 		"upper.example.org", "x.upper.example.org", ".example.org", "blocked.net", "corp.com", "x.corp.com", "deep.a.corp.com",
 		"x.deep.a.corp.com", "a.corp.com", "z.y-evil.corp.com", "y-evil.corp.com", "x.a-b.io", "x.aab.io", "x.y.a-b.io", "evil.com",
-		"github.com.evil.com", "10.0.0.1"}
+		"github.com.evil.com", "10.0.0.1", "192.168.246.48"}
 	for _, n := range names {
 		got := ""
 		for _, fm := range m["matcher_list"].(obj)["matchers"].([]obj) {
@@ -212,5 +216,71 @@ func TestSDSSecret(t *testing.T) {
 	ctx, _ := json.Marshal(leafContext(ic))
 	if !strings.Contains(string(ctx), `"watched_directory":{"path":"/g/tls"}`) || !strings.Contains(string(ctx), `"name":"leaf:a.example"`) || strings.Contains(string(ctx), "tls_certificates") {
 		t.Errorf("%s", ctx)
+	}
+}
+
+// TestDirectListener: the direct listener recovers the original destination and sends it to the
+// "direct" chain (the check, then the original-destination proxy) exactly when egressmatch.DecideIP
+// allows it; everything else, the gateway's own address included, takes the refused default.
+func TestDirectListener(t *testing.T) {
+	c := cfg(t)
+	c.Links[0].DirectPort = 15001
+	c.Links[0].Allow = append(c.Links[0].Allow, "192.168.246.48", "10.9.8.7", "203.0.113.5")
+	c.Links[0].BlockDomains = append(c.Links[0].BlockDomains, "203.0.113.5")
+	b, err := c.Bootstrap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var boot struct {
+		StaticResources struct {
+			Listeners []obj `json:"listeners"`
+			Clusters  []obj `json:"clusters"`
+		} `json:"static_resources"`
+	}
+	if err := json.Unmarshal(b, &boot); err != nil {
+		t.Fatal(err)
+	}
+	var l obj
+	for _, x := range boot.StaticResources.Listeners {
+		if x["name"] == "direct_10.200.0.1_15001" {
+			l = x
+		}
+	}
+	if l == nil {
+		t.Fatal("no direct listener")
+	}
+	if s, _ := json.Marshal(l); !strings.Contains(string(s), "original_dst") || !strings.Contains(string(s), `"port_value":15001`) ||
+		!strings.Contains(string(s), "ext_authz") || !strings.Contains(string(s), `"cluster":"direct"`) {
+		t.Errorf("direct listener: %s", s)
+	}
+	ok := false
+	for _, cl := range boot.StaticResources.Clusters {
+		ok = ok || (cl["name"] == "direct" && cl["type"] == "ORIGINAL_DST")
+	}
+	if !ok {
+		t.Error("no original-destination cluster")
+	}
+	ms := l["filter_chain_matcher"].(map[string]any)["matcher_list"].(map[string]any)["matchers"].([]any)
+	for _, a := range []string{"192.168.246.48", "10.9.8.7", "203.0.113.5", "10.200.0.1", "192.168.246.49", "140.82.112.3"} {
+		got := ""
+		for _, m := range ms {
+			m := m.(map[string]any)
+			if m["predicate"].(map[string]any)["single_predicate"].(map[string]any)["value_match"].(map[string]any)["exact"] == a {
+				got = m["on_match"].(map[string]any)["action"].(map[string]any)["name"].(string)
+			}
+		}
+		if want := egressmatch.DecideIP(netip.MustParseAddr(a), c.Links[0].Allow, c.Links[0].BlockDomains); (got == "direct") != want {
+			t.Errorf("%s: chain %q, egressmatch allows %v", a, got, want)
+		}
+	}
+	// with no address on the allowlist the listener refuses everything
+	c = cfg(t)
+	c.Links[0].DirectPort = 15001
+	b, _ = c.Bootstrap()
+	if strings.Contains(string(b), "DestinationIPInput") {
+		t.Error("a direct chain with nothing allowed")
+	}
+	if !strings.Contains(string(b), "direct_10.200.0.1_15001") {
+		t.Error("no direct listener when nothing is allowed yet (sandbox allow adds addresses later)")
 	}
 }

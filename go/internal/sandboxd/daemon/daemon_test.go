@@ -117,6 +117,20 @@ type fakeNet struct {
 	uplinks []int
 	fail    bool
 	hosteps [][]netsetup.HostEndpoint // each HostEndpoints call
+	ups     []netsetup.Session
+	direct  map[string][]netip.Addr // the last DirectIPs call, by gateway namespace
+	dirErr  error
+}
+
+func (f *fakeNet) DirectIPs(_ context.Context, ns string, ips []netip.Addr) error {
+	if f.dirErr != nil {
+		return f.dirErr
+	}
+	if f.direct == nil {
+		f.direct = map[string][]netip.Addr{}
+	}
+	f.direct[ns] = ips
+	return nil
 }
 
 func (f *fakeNet) Root(context.Context) error { f.root++; return nil }
@@ -129,6 +143,7 @@ func (f *fakeNet) Up(_ context.Context, s netsetup.Session) error {
 		return errors.New("nft failed")
 	}
 	f.uplinks = append(f.uplinks, s.Uplink)
+	f.ups = append(f.ups, s)
 	return nil
 }
 

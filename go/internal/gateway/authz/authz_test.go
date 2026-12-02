@@ -79,3 +79,49 @@ func TestGRPC(t *testing.T) {
 		t.Errorf("recorded %v", seen)
 	}
 }
+
+// TestDecideDirect: a connection to an address (the direct listener) is decided by the policy of
+// the link whose microVM made it, only if that link takes direct connections.
+func TestDecideDirect(t *testing.T) {
+	agent, dep := netip.MustParseAddr("10.200.0.2"), netip.MustParseAddr("10.200.1.2")
+	ip, other := netip.MustParseAddr("192.168.246.48"), netip.MustParseAddr("192.168.246.49")
+	s := &Server{}
+	if s.DecideDirect(agent, ip).Allowed {
+		t.Error("allowed with no policy")
+	}
+	s.SetPolicies(map[netip.Addr]*Policy{
+		agentGW: {Allow: []string{"api.github.com", "192.168.246.48"}, Peer: agent, Direct: true},
+		depGW:   {Allow: []string{"192.168.246.48"}, Peer: dep},
+	})
+	for _, c := range []struct {
+		src, dst netip.Addr
+		want     bool
+	}{
+		{agent, ip, true}, {agent, other, false}, {dep, ip, false},
+		{netip.MustParseAddr("10.200.9.2"), ip, false}, {netip.Addr{}, ip, false},
+	} {
+		if d := s.DecideDirect(c.src, c.dst); d.Allowed != c.want {
+			t.Errorf("%s -> %s: %+v", c.src, c.dst, d)
+		}
+	}
+	// a name's check still needs the gateway address and an SNI; an address SNI is not a name
+	if s.Decide(agentGW, "192.168.246.48").Allowed {
+		t.Error("an IP entry allowed an SNI")
+	}
+
+	// through Check: the destination is the address, the source the microVM
+	r := func(src, dst netip.Addr) *authv3.CheckRequest {
+		q := req(dst, "")
+		q.Attributes.Source = &authv3.AttributeContext_Peer{Address: &corev3.Address{Address: &corev3.Address_SocketAddress{SocketAddress: &corev3.SocketAddress{Address: src.String()}}}}
+		return q
+	}
+	for _, c := range []struct {
+		src, dst netip.Addr
+		code     codes.Code
+	}{{agent, ip, codes.OK}, {agent, other, codes.PermissionDenied}, {dep, ip, codes.PermissionDenied}, {agent, agentGW, codes.PermissionDenied}} {
+		resp, err := s.Check(context.Background(), r(c.src, c.dst))
+		if err != nil || codes.Code(resp.GetStatus().GetCode()) != c.code {
+			t.Errorf("%s -> %s: %v %v", c.src, c.dst, resp, err)
+		}
+	}
+}

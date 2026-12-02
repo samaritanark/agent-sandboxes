@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/brokerseal"
+	"github.com/samaritanark/agent-sandboxes/go/internal/egressmatch"
 	"github.com/samaritanark/agent-sandboxes/go/internal/gateway/gwpolicy"
 	"github.com/samaritanark/agent-sandboxes/go/internal/kubeapi"
 	"github.com/samaritanark/agent-sandboxes/go/internal/l7"
@@ -68,6 +69,9 @@ type Network interface {
 	// HostEndpoints replaces the declared host endpoints the root namespace lets through, each
 	// only from the uplink of the session that declared it (design 5.2.6).
 	HostEndpoints(ctx context.Context, eps []netsetup.HostEndpoint) error
+	// DirectIPs replaces the addresses on the agent's allowlist whose connections the session's
+	// gateway namespace redirects to the gateway (netsetup.DirectIPsScript; `sandbox allow`).
+	DirectIPs(ctx context.Context, gatewayNS string, ips []netip.Addr) error
 }
 
 // GatewayRunner runs a session's gateway process in its gateway namespace.
@@ -514,7 +518,8 @@ func (d *Daemon) bringUp(ctx context.Context, spec *sessionspec.Spec) error {
 	// the gateway's policy: each link's own allowlist, and the agent's way to its dependencies
 	agentPorts := append([]int{443}, spec.Egress.ExtraPorts...)
 	pol := gwpolicy.Policy{Resolvers: d.Resolvers, Links: []gwpolicy.Link{{Name: "agent", Listen: netsetup.GatewayAddr,
-		Ports: agentPorts, Allow: spec.Egress.Allow, BlockDomains: spec.Egress.BlockDomains, Bindings: policyBindings(spec.Bindings)}}}
+		Ports: agentPorts, Allow: spec.Egress.Allow, BlockDomains: spec.Egress.BlockDomains, Bindings: policyBindings(spec.Bindings),
+		DirectPort: sessionspec.GatewayDirectPort}}}
 	ports := map[int]bool{}
 	blockCIDRs := append([]string(nil), spec.Egress.BlockCIDRs...)
 	for _, p := range agentPorts {
@@ -567,7 +572,8 @@ func (d *Daemon) bringUp(ctx context.Context, spec *sessionspec.Spec) error {
 	}
 	if err := d.step(id, KindUplink, strconv.Itoa(uplink), func() error {
 		return d.Network.Up(ctx, netsetup.Session{ID: id, GatewayNS: gns, Links: links, Uplink: uplink,
-			Ports: portList, BlockCIDRs: blockCIDRs, Resolvers: d.Resolvers})
+			Ports: portList, BlockCIDRs: blockCIDRs, Resolvers: d.Resolvers,
+			DirectPort: sessionspec.GatewayDirectPort, DirectPorts: agentPorts, DirectIPs: egressmatch.AllowedIPs(spec.Egress.Allow)})
 	}); err != nil {
 		return err
 	}

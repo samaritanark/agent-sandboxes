@@ -360,7 +360,7 @@ func (s *Spec) Validate(o Options) error {
 	if len(s.Readable) > MaxReadable {
 		bad("readable: %d secrets, more than %d", len(s.Readable), MaxReadable)
 	}
-	checkEgress(s.Egress, "egress", bad)
+	checkEgress(s.Egress, "egress", true, bad)
 	max := o.MaxDependencies
 	if max == 0 {
 		max = DefaultMaxDependencies
@@ -371,8 +371,11 @@ func (s *Spec) Validate(o Options) error {
 	names := map[string]bool{}
 	// the agent reaches each dependency on its own port of the gateway's address (5.8.6), so the
 	// ports must not collide with each other or with the gateway's own
-	usedPorts := map[int]string{53: "DNS", 443: "egress"}
+	usedPorts := map[int]string{53: "DNS", 443: "egress", GatewayDirectPort: "the gateway (allowed IP addresses)"}
 	for _, p := range s.Egress.ExtraPorts {
+		if p == GatewayDirectPort {
+			bad("egress: extra port %d is the gateway's own", p)
+		}
 		usedPorts[p] = "a declared egress port"
 	}
 	for i, d := range s.Dependencies {
@@ -401,7 +404,7 @@ func (s *Spec) Validate(o Options) error {
 		dbound := checkBindings(d.Bindings, w+" bindings", bad)
 		checkBindingReach(d.Bindings, d.Egress, w+" bindings", bad)
 		checkEnv(d.Env, dbound, w+" env", bad)
-		checkEgress(d.Egress, w+" egress", bad)
+		checkEgress(d.Egress, w+" egress", false, bad)
 	}
 	for k, v := range s.Audit {
 		if !envNameRE.MatchString(k) || len(v) > 4096 || LooksLikeCredential(v) {
@@ -638,7 +641,10 @@ func Reachable(h string, e Egress) bool { return validHost(h) && l7Reachable(h, 
 func checkBindingReach(bs []Binding, e Egress, what string, bad func(string, ...any)) {
 	for _, b := range bs {
 		for _, h := range b.Hosts {
-			if validHost(h) && !strings.Contains(h, "*") && !l7Reachable(h, e) {
+			if _, ip := egressmatch.IPEntry(h); ip {
+				// an address is reached through the direct listener, which never intercepts
+				bad("%s (%s): destination %q is an IP address, which cannot carry a brokered credential", what, b.Ref, h)
+			} else if validHost(h) && !strings.Contains(h, "*") && !l7Reachable(h, e) {
 				bad("%s (%s): destination %q is not on the allowlist", what, b.Ref, h)
 			}
 		}
@@ -751,10 +757,51 @@ func validHost(h string) bool {
 	return true
 }
 
-func checkEgress(e Egress, what string, bad func(string, ...any)) {
+// GatewayDirectPort is where, on the agent link's gateway address, the gateway takes the agent's
+// connections to allowlisted IP addresses: sandboxd's nftables redirect them there, and Envoy
+// forwards each to the address it was made to (design 5.8.4). No egress or dependency port may be
+// this one.
+const GatewayDirectPort = 15001
+
+// gatewayNets are the session network's own addresses (netsetup: the links' 10.200.0.0/16 and the
+// uplinks' 10.201.0.0/16), which no allowlist entry may name.
+var gatewayNets = netip.MustParsePrefix("10.200.0.0/15")
+
+// checkIPEntry checks an allowlist entry that is an IP address: an IPv4 unicast address outside the
+// session network and outside every blocked CIDR, on the agent's allowlist only (only the agent's
+// link has the gateway's direct listener).
+func checkIPEntry(e Egress, entry string, a netip.Addr, what string, agent bool, bad func(string, ...any)) {
+	switch {
+	case !a.Is4():
+		bad("%s: allowlist entry %q: only IPv4 addresses can be allowed", what, entry)
+		return
+	case entry != a.String():
+		bad("%s: allowlist entry %q: write the address as %s", what, entry, a)
+	case !agent:
+		bad("%s: allowlist entry %q: an IP address can be allowed for the agent only", what, entry)
+	case a.IsLoopback(), a.IsUnspecified(), a.IsMulticast(), a.IsLinkLocalUnicast(),
+		a == netip.AddrFrom4([4]byte{255, 255, 255, 255}), gatewayNets.Contains(a):
+		bad("%s: allowlist entry %q is not an address a session may reach", what, entry)
+	}
+	for _, c := range e.BlockCIDRs {
+		if p, err := netip.ParsePrefix(c); err == nil && p.Contains(a) {
+			bad("%s: allowlist entry %q is inside the blocked CIDR %s", what, entry, c)
+		}
+	}
+}
+
+func checkEgress(e Egress, what string, agent bool, bad func(string, ...any)) {
 	for _, a := range e.Allow {
+		if ip, err := netip.ParseAddr(a); err == nil {
+			checkIPEntry(e, a, ip, what, agent, bad)
+			continue
+		}
 		h := strings.TrimPrefix(strings.TrimPrefix(a, "**."), "*.")
-		if !validHost(h) || strings.Contains(h, "*") || !strings.Contains(h, ".") {
+		labels := strings.Split(h, ".")
+		// a name whose last label is all digits reads as an IPv4 address to some resolvers
+		// (010.0.0.1, 1.2.3): it is neither a name nor an address the gateway can treat as one
+		if !validHost(h) || strings.Contains(h, "*") || !strings.Contains(h, ".") ||
+			strings.Trim(labels[len(labels)-1], "0123456789") == "" {
 			bad("%s: invalid allowlist entry %q", what, a)
 		}
 	}

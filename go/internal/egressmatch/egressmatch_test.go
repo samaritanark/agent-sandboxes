@@ -1,6 +1,10 @@
 package egressmatch
 
-import "testing"
+import (
+	"net/netip"
+	"slices"
+	"testing"
+)
 
 func TestBlocked(t *testing.T) {
 	for _, c := range []struct {
@@ -47,5 +51,31 @@ func TestDecide(t *testing.T) {
 		if Decide(d, allow, block) != want {
 			t.Errorf("Decide(%q) = %v", d, !want)
 		}
+	}
+}
+
+// An IP address entry is reached by address: it matches no name (so the resolver never answers
+// for it and no SNI selects it), and an address only through DecideIP.
+func TestIPEntries(t *testing.T) {
+	allow := []string{"github.com", "192.168.246.48", "10.1.2.3.", "192.168.246.48", "::1", "*.example.com"}
+	if Decide("192.168.246.48", allow, nil) {
+		t.Error("an IP entry matched the name 192.168.246.48")
+	}
+	if got := AllowedIPs(allow); !slices.Equal(got, []netip.Addr{netip.MustParseAddr("192.168.246.48"), netip.MustParseAddr("10.1.2.3")}) {
+		t.Errorf("AllowedIPs = %v", got)
+	}
+	for a, want := range map[string]bool{
+		"192.168.246.48": true, "::ffff:192.168.246.48": true, "10.1.2.3": true,
+		"192.168.246.49": false, "::1": false, "140.82.112.3": false,
+	} {
+		if DecideIP(netip.MustParseAddr(a), allow, nil) != want {
+			t.Errorf("DecideIP(%s) = %v", a, !want)
+		}
+	}
+	if DecideIP(netip.MustParseAddr("10.1.2.3"), allow, []string{"10.1.2.3"}) {
+		t.Error("a blocked address was allowed")
+	}
+	if DecideIP(netip.MustParseAddr("10.1.2.3"), allow, []string{"10.*"}) {
+		t.Error("an address under a prefix block was allowed")
 	}
 }

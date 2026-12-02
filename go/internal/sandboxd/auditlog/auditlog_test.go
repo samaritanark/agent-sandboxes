@@ -81,11 +81,16 @@ func TestFlow(t *testing.T) {
 		`{"port":443,"refused":true,"sni":"example.com","start":"T"}`:                                                                            "refused",
 		`{"port":443,"refused":true,"sni":null,"start":"T"}`:                                                                                     "refused",
 		`{"dependency":"db","duration_ms":20,"flags":"-","port":5432,"received":0,"sent":10,"start":"T"}`:                                        "dependency",
+		`{"destination":"192.168.246.48:443","duration_ms":9,"flags":"-","received":40,"sent":40,"start":"T","upstream":"192.168.246.48:443"}`:   "allowed",
+		`{"destination":"192.168.246.49:443","refused":true,"start":"T"}`:                                                                        "refused",
 	}
 	for line, want := range cases {
 		typ, rec, ok := Flow([]byte(line))
 		if !ok || typ != "flow" || rec["decision"] != want {
 			t.Errorf("%s: %v %v", line, rec, ok)
+		}
+		if strings.Contains(line, "destination") && rec["destination"] == nil {
+			t.Errorf("%s: no destination in %v", line, rec)
 		}
 		if _, has := rec["refused"]; has {
 			t.Errorf("raw field kept: %v", rec)

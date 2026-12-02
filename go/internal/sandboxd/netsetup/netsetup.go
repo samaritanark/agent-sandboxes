@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,6 +64,13 @@ type Session struct {
 	Ports      []int // every port any gateway listener serves (each link's rules bound the address)
 	BlockCIDRs []string
 	Resolvers  []netip.Addr // the gateway's upstream resolvers (exempt from the CIDR block)
+	// DirectPort is the gateway's listener for the agent's connections to allowlisted IP
+	// addresses, 0 for none: the agent's TCP to an address in the direct4 set, on one of
+	// DirectPorts (its egress ports), is redirected there (DirectIPs fills the set; DirectIPsScript
+	// replaces it). The port itself takes only redirected connections.
+	DirectPort  int
+	DirectPorts []int
+	DirectIPs   []netip.Addr
 }
 
 // UplinkAddrs are the root and gateway ends of uplink index n.
@@ -142,6 +150,24 @@ func HostEndpointsScript(eps []HostEndpoint) (string, error) {
 	return b.String(), nil
 }
 
+// DirectIPsScript replaces a gateway namespace's allowlisted addresses (GatewayRules' direct4 set;
+// `sandbox allow`), run with nft -f in that namespace.
+func DirectIPsScript(ips []netip.Addr) (string, error) {
+	var b strings.Builder
+	b.WriteString("flush set inet sbx direct4\n")
+	var el []string
+	for _, a := range ips {
+		if !a.Is4() {
+			return "", fmt.Errorf("netsetup: bad allowlisted address %v", a)
+		}
+		el = append(el, a.String())
+	}
+	if len(el) > 0 {
+		fmt.Fprintf(&b, "add element inet sbx direct4 { %s }\n", strings.Join(el, ", "))
+	}
+	return b.String(), nil
+}
+
 func joinInts(ps []int) string {
 	s := make([]string, len(ps))
 	for i, p := range ps {
@@ -182,6 +208,27 @@ func GatewayRules(s Session) string {
 			fmt.Fprintf(&b, "\tset blocked6 { type ipv6_addr; flags interval; auto-merge; elements = { %s } }\n", strings.Join(v6, ", "))
 		}
 	}
+	gwAddr, agentAddr := LinkAddrs(0)
+	direct := ""
+	if s.DirectPort != 0 {
+		var ips []string
+		for _, a := range s.DirectIPs {
+			ips = append(ips, a.String())
+		}
+		elems := ""
+		if len(ips) > 0 {
+			elems = fmt.Sprintf(" elements = { %s };", strings.Join(ips, ", "))
+		}
+		dports := append([]int(nil), s.DirectPorts...)
+		sort.Ints(dports)
+		// the agent's connections to an allowlisted address go to the gateway's direct listener,
+		// which recovers the address (Envoy's original_dst) and connects to it after its checks
+		fmt.Fprintf(&b, "\tset direct4 { type ipv4_addr;%s }\n", elems)
+		fmt.Fprintf(&b, "\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat; policy accept;\n"+
+			"\t\tip saddr %s ip daddr @direct4 tcp dport { %s } counter dnat ip to %s:%d\n\t}\n",
+			agentAddr, joinInts(dports), gwAddr, s.DirectPort)
+		direct = fmt.Sprintf("ip daddr %s tcp dport %d ct status dnat accept\n\t\t", gwAddr, s.DirectPort)
+	}
 	links := fmt.Sprintf(`iifname != { "lo", %q }`, UplinkIf)
 	// each link's address rules are inserted ahead of these once its interface exists (linkRules)
 	fmt.Fprintf(&b, `	chain input {
@@ -192,7 +239,7 @@ func GatewayRules(s Session) string {
 		ct state established,related accept
 		%s tcp dport { %s } accept
 		%s meta l4proto { tcp, udp } th dport 53 accept
-		counter log prefix %q drop
+		%scounter log prefix %q drop
 	}
 	chain forward {
 		type filter hook forward priority filter; policy drop;
@@ -200,7 +247,7 @@ func GatewayRules(s Session) string {
 	}
 	chain output {
 		type filter hook output priority filter; policy accept;
-`, links, joinInts(ports), links, logPrefix(s, "drop"), logPrefix(s, "forward"))
+`, links, joinInts(ports), links, direct, logPrefix(s, "drop"), logPrefix(s, "forward"))
 	for _, r := range s.Resolvers {
 		fmt.Fprintf(&b, "\t\tip daddr %s meta l4proto { tcp, udp } th dport 53 accept\n", r)
 	}
@@ -245,6 +292,16 @@ func Up(ctx context.Context, r Runner, s Session) error {
 	}
 	if len(s.Links) == 0 || len(s.Links) > MaxLinks {
 		return fmt.Errorf("netsetup: %d links", len(s.Links))
+	}
+	if s.DirectPort != 0 {
+		if s.DirectPort < 1 || s.DirectPort > 65535 || slices.Contains(s.Ports, s.DirectPort) || len(s.DirectPorts) == 0 {
+			return fmt.Errorf("netsetup: bad direct port %d", s.DirectPort)
+		}
+		for _, a := range s.DirectIPs {
+			if !a.Is4() {
+				return fmt.Errorf("netsetup: bad allowlisted address %v", a)
+			}
+		}
 	}
 	rootAddr, gwAddr := UplinkAddrs(s.Uplink)
 	gw := func(args ...string) []string { return append([]string{"netns", "exec", s.GatewayNS}, args...) }

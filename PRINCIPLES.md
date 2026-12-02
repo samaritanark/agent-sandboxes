@@ -195,7 +195,10 @@ required by the agent and tier, plus any explicit additions:
 
 - Per-tier allowlists are defined in `go/internal/tier` and
   `go/internal/agents` and shipped as conservative defaults.
-- Per-invocation additions: `--allow-domain <DOMAIN>` (repeatable).
+- Per-invocation additions: `--allow-domain <DOMAIN>` (repeatable). An
+  IPv4 address is accepted for a host with no name; the agent reaches
+  exactly that address, over TCP on its egress ports, and nothing else
+  in its range.
 - Persistent operator-supplied extras: `~/.sandbox/config.yaml`,
   `SANDBOX_EXTRA_ALLOWED_DOMAINS`, or `<repo>/.sandbox/config.yaml`
   (loaded for each `--repo`). See `docs/how-to/persistent-domains.md`.
