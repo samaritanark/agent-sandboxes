@@ -96,6 +96,35 @@ func TestStuckRepoRecovers(t *testing.T) {
 		t.Errorf("quarantine grew from %d to %d", len(before), len(after))
 	}
 
+	// an ordinary branch both sides move apart: held, the VM keeps its own, and every pass says
+	// so (Diverged) until it is settled
+	git(t, host, "branch", "work")
+	if _, err := e.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	git(t, host, "checkout", "-q", "work")
+	git(t, host, "commit", "-q", "--allow-empty", "-m", "host on work")
+	git(t, host, "checkout", "-q", "master")
+	git(t, vmdir, "update-ref", "refs/heads/work", git(t, vmdir, "commit-tree", "-m", "agent on work", "-p", hostMaster, hostMaster+"^{tree}"))
+	agentWork := git(t, vmdir, "rev-parse", "work")
+	for range 2 {
+		rep, err := e.Sync()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sorted(rep.Diverged) != "work" {
+			t.Errorf("Diverged: %v", rep.Diverged)
+		}
+	}
+	if git(t, vmdir, "rev-parse", "work") != agentWork {
+		t.Error("the VM's diverged branch was overwritten")
+	}
+	// settled by moving the host's branch to the agent's: no longer diverged
+	git(t, host, "update-ref", "refs/heads/work", agentWork)
+	if rep, err := e.Sync(); err != nil || len(rep.Diverged) != 0 {
+		t.Errorf("after settling: %v %v", err, rep.Diverged)
+	}
+
 	// once the VM takes writes again, the config goes through and nothing is left unsynced
 	e.VM = e.VM.(*busyVM).VM
 	rep, err = e.Sync()

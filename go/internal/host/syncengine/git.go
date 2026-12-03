@@ -313,6 +313,10 @@ func (e *Engine) syncGit(hg *hostGit, repo *gitref.Repo, st *State, host, vm map
 			continue
 		}
 		if !fresh && vmRefs[r] != g.Refs[r] && !hostWins[r] {
+			if hv != g.Refs[r] {
+				// both moved, apart: the VM keeps its own until the operator settles it
+				rep.Diverged = append(rep.Diverged, strings.TrimPrefix(r, "refs/heads/"))
+			}
 			continue // the VM moved it too: decided above
 		}
 		key := ".git/" + r

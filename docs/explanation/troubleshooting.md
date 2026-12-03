@@ -144,9 +144,12 @@ over.
 is held for `sandbox sync review` too.
 
 **The agent does not see a change you made in your checkout.** Run `sandbox sync
-review`: it starts with a warning for each repository whose sync is failing, or
-whose last pass left one of your changes out of the VM's copy, with the reason
-and when it started. A branch you protect (`main`, `master`, the origin default)
+review`: it starts with a warning for each repository whose sync is failing,
+whose last pass left one of your changes out of the VM's copy, or with a branch
+you and the agent both moved in different directions, with the reason and when
+it started. Such a branch stays as the agent left it in the VM, so the agent does
+not see your commits on it, until you apply the agent's update or move your
+branch to match. A branch you protect (`main`, `master`, the origin default)
 that the agent committed on stays as the agent left it in the VM until you move
 it on your side too; then the VM takes yours, and the agent's commit waits in
 `sandbox sync review`.

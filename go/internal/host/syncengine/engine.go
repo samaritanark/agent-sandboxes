@@ -122,6 +122,9 @@ type Report struct {
 	// Unsynced is the host changes the VM's sync agent refused this pass (vmRefusal), each tried
 	// again next pass; unlike Notes, every pass reports them.
 	Unsynced []string
+	// Diverged is the branches both sides moved, apart, since the last sync: the VM keeps the
+	// agent's, so it does not see the host's, until the operator settles the withheld update.
+	Diverged []string
 }
 
 func (e *Engine) load() (State, error) {

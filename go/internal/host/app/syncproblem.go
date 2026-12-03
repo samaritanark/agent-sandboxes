@@ -1,8 +1,9 @@
 package app
 
 // A repository's sync problem, kept while it lasts. The live sync prints nothing while a session
-// runs (the terminal is the agent's), so a pass that fails, or that leaves host changes out of the
-// VM, says so in the repository's sync state directory; `sandbox sync review` shows it, and the
+// runs (the terminal is the agent's), so a pass that fails, that leaves host changes out of the
+// VM, or that finds a branch the two sides moved apart, says so in the repository's sync state
+// directory; `sandbox sync review` shows it, and the
 // first clean pass removes it.
 
 import (
@@ -24,6 +25,7 @@ type syncProblem struct {
 	Since    time.Time `json:"since"` // the first pass that had this problem
 	Error    string    `json:"error,omitempty"`
 	Unsynced []string  `json:"unsynced,omitempty"`
+	Diverged []string  `json:"diverged,omitempty"` // branch names
 }
 
 // recordProblem keeps the problem of a pass (err, or rep.Unsynced) for repository repo (sync id),
@@ -33,7 +35,7 @@ func (a *app) recordProblem(id, repo string, rep syncengine.Report, err error) {
 		return
 	}
 	f := filepath.Join(a.env.StateDir, "sync", id, ProblemFile)
-	if err == nil && len(rep.Unsynced) == 0 {
+	if err == nil && len(rep.Unsynced) == 0 && len(rep.Diverged) == 0 {
 		os.Remove(f)
 		return
 	}
@@ -41,13 +43,16 @@ func (a *app) recordProblem(id, repo string, rep syncengine.Report, err error) {
 	if a.env.Now != nil {
 		now = a.env.Now
 	}
-	p := syncProblem{Repo: repo, Since: now().UTC(), Unsynced: rep.Unsynced}
+	diverged := append([]string(nil), rep.Diverged...)
+	sort.Strings(diverged)
+	p := syncProblem{Repo: repo, Since: now().UTC(), Unsynced: rep.Unsynced, Diverged: diverged}
 	if err != nil {
-		p.Error, p.Unsynced = err.Error(), nil
+		p.Error, p.Unsynced, p.Diverged = err.Error(), nil, nil
 	}
 	if b, rerr := os.ReadFile(f); rerr == nil {
 		var old syncProblem
-		if json.Unmarshal(b, &old) == nil && old.Error == p.Error && fmt.Sprint(old.Unsynced) == fmt.Sprint(p.Unsynced) {
+		if json.Unmarshal(b, &old) == nil && old.Error == p.Error && fmt.Sprint(old.Unsynced) == fmt.Sprint(p.Unsynced) &&
+			fmt.Sprint(old.Diverged) == fmt.Sprint(p.Diverged) {
 			return
 		}
 	}
@@ -88,9 +93,16 @@ func (a *app) printSyncProblems() bool {
 			fmt.Fprintf(a.env.Stderr, "WARNING: the sync of %s has failed since %s: %s\n", p.Repo, since, p.Error)
 			continue
 		}
-		fmt.Fprintf(a.env.Stderr, "WARNING: the sync of %s has left changes out of the VM copy since %s:\n", p.Repo, since)
-		for _, u := range p.Unsynced {
-			fmt.Fprintf(a.env.Stderr, "  %s\n", u)
+		if len(p.Unsynced) > 0 {
+			fmt.Fprintf(a.env.Stderr, "WARNING: the sync of %s has left changes out of the VM copy since %s:\n", p.Repo, since)
+			for _, u := range p.Unsynced {
+				fmt.Fprintf(a.env.Stderr, "  %s\n", u)
+			}
+		}
+		for _, b := range p.Diverged {
+			fmt.Fprintf(a.env.Stderr, "WARNING: branch %s of %s has moved apart in your checkout and the VM since %s.\n"+
+				"  The VM keeps the agent's, which does not see yours, until you apply its update below or\n"+
+				"  move your branch to match.\n", b, p.Repo, since)
 		}
 	}
 	if len(ps) > 0 {
