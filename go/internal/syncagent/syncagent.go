@@ -14,6 +14,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/syncproto"
@@ -194,11 +195,64 @@ func apply(root *os.Root, h syncproto.Header, body []byte, cur string) error {
 			return err
 		}
 	}
-	if err := root.Rename(tmp, h.Path); err != nil {
+	err := rename(root, tmp, h.Path)
+	if errors.Is(err, syscall.EBUSY) && h.Op == syncproto.OpWrite {
+		mode := fs.FileMode(0o644)
+		if h.Exec {
+			mode = 0o755
+		}
+		err = replaceBusy(root, tmp, h.Path, mode)
+	}
+	if err != nil {
 		root.Remove(tmp)
 		return err
 	}
 	return nil
+}
+
+// rename moves a finished temporary file into place (a variable for the tests).
+var rename = func(root *os.Root, from, to string) error { return root.Rename(from, to) }
+
+// replaceBusy writes tmp's contents into the file at dst in place and removes tmp, for a rename
+// that failed with EBUSY. A session view's read-only file cover (sandboxd's views) is a bind mount
+// on the view's path, which is the copy's own file seen through a bind of the copy, so the kernel
+// refuses to replace that file by rename. Writing into it keeps the inode, so the session sees the
+// new contents through the cover. It is not atomic: a reader may see a part-written file.
+func replaceBusy(root *os.Root, tmp, dst string, mode fs.FileMode) error {
+	st, err := root.Lstat(dst)
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("%s is busy and not a regular file", dst)
+	}
+	src, err := root.Open(tmp)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	f, err := root.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if fst, err := f.Stat(); err != nil || !os.SameFile(st, fst) {
+		f.Close()
+		return fmt.Errorf("%s changed while being replaced", dst)
+	}
+	n, err := io.Copy(f, src)
+	if err == nil {
+		err = f.Truncate(n)
+	}
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return root.Remove(tmp)
 }
 
 // plainParents refuses a path with a parent that exists as anything but a plain directory.

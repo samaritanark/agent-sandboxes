@@ -29,6 +29,9 @@ type RefDecision struct {
 	Old, New string // host value before, VM value ("" for none)
 	Apply    bool
 	Reason   string
+	// HostWins: the VM's move is refused for good (a protected branch) and the host has moved the
+	// branch too, so the VM gets the host's value back; the refused one stays in the quarantine.
+	HostWins bool
 }
 
 // ValidBranch is git check-ref-format for a branch's full name under refs/heads/.
@@ -135,6 +138,9 @@ func DecideRefs(base, host, vm Refs, protected []string, h Host, objs Objects) [
 		if v == b {
 			continue // the VM did not touch it
 		}
+		if v == hv {
+			continue // both sides made the same move: nothing to decide
+		}
 		d := RefDecision{Ref: r, Old: hv, New: v}
 		switch {
 		case !ValidBranch(r):
@@ -142,7 +148,7 @@ func DecideRefs(base, host, vm Refs, protected []string, h Host, objs Objects) [
 		case hostByKey[h.refKey(r)] != "" && hostByKey[h.refKey(r)] != r:
 			d.Reason = "names the host branch " + hostByKey[h.refKey(r)] + " in another spelling"
 		case prot[h.refKey(r)]:
-			d.Reason = "protected branch"
+			d.Reason, d.HostWins = "protected branch", hv != b && hv != ""
 		case hv != b:
 			d.Reason = "changed on the host and in the VM since the last sync"
 		case v == "":

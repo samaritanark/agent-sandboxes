@@ -97,22 +97,25 @@ func TestDecideRefs(t *testing.T) {
 	// a <- b <- c ; a <- x (a side line)
 	g := graph{sha('a'): nil, sha('b'): {sha('a')}, sha('c'): {sha('b')}, sha('x'): {sha('a')}}
 	base := Refs{"refs/heads/main": sha('a'), "refs/heads/ff": sha('a'), "refs/heads/rewind": sha('b'), "refs/heads/both": sha('a'),
-		"refs/heads/gone": sha('a'), "refs/heads/dev": sha('a')}
+		"refs/heads/gone": sha('a'), "refs/heads/dev": sha('a'), "refs/heads/same": sha('a'), "refs/heads/trunk": sha('a')}
 	host := Refs{"refs/heads/main": sha('a'), "refs/heads/ff": sha('a'), "refs/heads/rewind": sha('b'), "refs/heads/both": sha('b'),
-		"refs/heads/gone": sha('a'), "refs/heads/dev": sha('a')}
+		"refs/heads/gone": sha('a'), "refs/heads/dev": sha('a'), "refs/heads/same": sha('b'), "refs/heads/trunk": sha('b')}
 	vm := Refs{"refs/heads/main": sha('c'), "refs/heads/ff": sha('c'), "refs/heads/rewind": sha('a'), "refs/heads/both": sha('c'),
 		"refs/heads/dev": sha('x'), "refs/heads/new": sha('b'), "refs/heads/ghost": sha('z'), "refs/heads/bad..name": sha('b'),
-		"refs/heads/MAIN": sha('c'), "refs/heads/release": sha('c'), "refs/tags/v1": sha('c')}
+		"refs/heads/MAIN": sha('c'), "refs/heads/release": sha('c'), "refs/tags/v1": sha('c'),
+		"refs/heads/same": sha('b'), "refs/heads/trunk": sha('x')}
 	prot := Protected("ref: refs/remotes/origin/trunk\n", []string{"release"})
-	got := map[string]string{}
+	got, hostWins := map[string]string{}, map[string]bool{}
 	for _, d := range DecideRefs(base, host, vm, prot, Host{CaseInsensitive: true, NormInsensitive: true}, g) {
 		v := "quarantine: " + d.Reason
 		if d.Apply {
 			v = "apply: " + d.Reason
 		}
 		got[d.Ref] = v
+		hostWins[d.Ref] = d.HostWins
 	}
 	want := map[string]string{
+		"refs/heads/trunk":     "quarantine: protected branch", // the origin default branch
 		"refs/heads/main":      "quarantine: protected branch",
 		"refs/heads/MAIN":      "quarantine: names the host branch refs/heads/main in another spelling",
 		"refs/heads/release":   "quarantine: protected branch",
@@ -132,6 +135,11 @@ func TestDecideRefs(t *testing.T) {
 	}
 	if _, ok := got["refs/tags/v1"]; ok || len(got) != len(want) {
 		t.Errorf("unexpected decisions: %v", got)
+	}
+	// "same" moved alike on both sides: no decision. A protected branch the host moved too goes
+	// back to the host's value in the VM (trunk); one only the VM moved stays as the VM has it.
+	if !hostWins["refs/heads/trunk"] || hostWins["refs/heads/main"] || hostWins["refs/heads/release"] {
+		t.Errorf("HostWins: %v", hostWins)
 	}
 	if p := Protected("", nil); len(p) != 2 {
 		t.Errorf("default protected %v", p)

@@ -119,6 +119,9 @@ type Report struct {
 	Refused                              []string // VM-reported paths that were not valid
 	Ledger                               []string // VM-origin ref and HEAD updates applied (audit)
 	Notes                                []string
+	// Unsynced is the host changes the VM's sync agent refused this pass (vmRefusal), each tried
+	// again next pass; unlike Notes, every pass reports them.
+	Unsynced []string
 }
 
 func (e *Engine) load() (State, error) {
@@ -369,6 +372,9 @@ func (e *Engine) sync() (rep Report, err error) {
 				continue
 			}
 			fp, err := e.toVM(root, p, h, b)
+			if refused(&rep, err) {
+				continue
+			}
 			if err != nil {
 				return rep, err
 			}
@@ -482,9 +488,27 @@ func (e *Engine) toVMFrom(root *os.Root, hostRel, p, h, base string) (string, er
 		return "", fmt.Errorf("VM %s %s: %w", req.Op, p, err)
 	}
 	if r.Err != "" {
-		return "", fmt.Errorf("VM %s %s: %s", req.Op, p, r.Err)
+		return "", &vmRefusal{fmt.Sprintf("VM %s %s: %s", req.Op, p, r.Err)}
 	}
 	return r.FP, nil
+}
+
+// vmRefusal is the VM's sync agent refusing one change (its answer carried an error), as against
+// the connection failing: the pass notes it, leaves the path's base as it was, so the next pass
+// tries again, and goes on with the other paths, rather than failing whole and saving nothing.
+type vmRefusal struct{ msg string }
+
+func (e *vmRefusal) Error() string { return e.msg }
+
+// refused records err in rep.Unsynced and reports true when it is a vmRefusal, for the caller to
+// go on.
+func refused(rep *Report, err error) bool {
+	var r *vmRefusal
+	if !errors.As(err, &r) {
+		return false
+	}
+	rep.Unsynced = append(rep.Unsynced, r.msg)
+	return true
 }
 
 // fromVM reads the VM's version of p and returns it as a change for the gate, with the
@@ -579,7 +603,7 @@ func (e *Engine) sendParts(root *os.Root, hostRel, p, h, base string) (string, e
 			return "", nil
 		}
 		if r.Err != "" {
-			return "", fmt.Errorf("VM write-part %s: %s", p, r.Err)
+			return "", &vmRefusal{fmt.Sprintf("VM write-part %s: %s", p, r.Err)}
 		}
 		if r.Conflict {
 			return r.FP, nil

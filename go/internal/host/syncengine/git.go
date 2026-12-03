@@ -274,8 +274,12 @@ func (e *Engine) syncGit(hg *hostGit, repo *gitref.Repo, st *State, host, vm map
 	if !fresh {
 		decisions = syncgate.DecideRefs(g.Refs, hostRefs, vmRefs, syncgate.Protected(string(originHead), hg.otherWorktreeBranches()), e.Host, store)
 	}
+	hostWins := map[string]bool{}
 	for _, d := range decisions {
 		key := ".git/" + d.Ref
+		if d.HostWins {
+			hostWins[d.Ref] = true
+		}
 		if d.Apply {
 			if err := hg.writeAtomic(key, []byte(d.New+"\n")); err != nil {
 				return err
@@ -303,10 +307,12 @@ func (e *Engine) syncGit(hg *hostGit, repo *gitref.Repo, st *State, host, vm map
 	}
 	// host branch moves go to the VM as loose refs (which win over its packed-refs)
 	for r, hv := range hostRefs {
-		if !fresh && hv == g.Refs[r] && vmRefs[r] == hv {
+		if !fresh && vmRefs[r] == hv {
+			g.Refs[r] = hv // the same on both sides (moved alike, or already so)
+			delete(st.Withheld, ".git/"+r)
 			continue
 		}
-		if !fresh && vmRefs[r] != g.Refs[r] && vmRefs[r] != hv {
+		if !fresh && vmRefs[r] != g.Refs[r] && !hostWins[r] {
 			continue // the VM moved it too: decided above
 		}
 		key := ".git/" + r
@@ -398,6 +404,9 @@ func (e *Engine) syncGit(hg *hostGit, repo *gitref.Repo, st *State, host, vm map
 				return err
 			}
 			f, err := e.toVMFrom(r, rel, p, h, b)
+			if refused(rep, err) {
+				continue
+			}
 			if err != nil {
 				return err
 			}

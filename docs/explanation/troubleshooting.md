@@ -143,6 +143,14 @@ over.
 **A file you changed and the agent changed at the same time** is a conflict and
 is held for `sandbox sync review` too.
 
+**The agent does not see a change you made in your checkout.** Run `sandbox sync
+review`: it starts with a warning for each repository whose sync is failing, or
+whose last pass left one of your changes out of the VM's copy, with the reason
+and when it started. A branch you protect (`main`, `master`, the origin default)
+that the agent committed on stays as the agent left it in the VM until you move
+it on your side too; then the VM takes yours, and the agent's commit waits in
+`sandbox sync review`.
+
 ## Leftovers
 
 **`sandbox list` shows a session you thought ended.** A `--keep-alive` session

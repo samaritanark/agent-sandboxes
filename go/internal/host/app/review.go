@@ -55,6 +55,7 @@ func (a *app) reviewList(store *syncgate.Store) int {
 	if err != nil {
 		a.die("cannot read the quarantine: %v", err)
 	}
+	a.printSyncProblems()
 	if len(held) == 0 {
 		fmt.Fprintln(a.env.Stdout, "No withheld workspace changes.")
 		return 0

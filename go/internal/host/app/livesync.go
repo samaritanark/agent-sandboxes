@@ -22,13 +22,14 @@ type liveSync struct {
 	toHost, withheld int
 	errs             map[string]error // the last error of each repository
 	failedFinal      map[string]bool
+	unsynced         map[string][]string // the last pass's Report.Unsynced of each repository
 	repos            []string
 }
 
 // startLiveSync starts syncing repos until finish.
 func (a *app) startLiveSync(ep driver.SSHEndpoint, repos []string) *liveSync {
 	ctx, cancel := context.WithCancel(a.ctx)
-	l := &liveSync{a: a, cancel: cancel, errs: map[string]error{}, failedFinal: map[string]bool{}, repos: repos}
+	l := &liveSync{a: a, cancel: cancel, errs: map[string]error{}, failedFinal: map[string]bool{}, unsynced: map[string][]string{}, repos: repos}
 	for _, r := range repos {
 		l.wg.Add(1)
 		go func() {
@@ -52,6 +53,7 @@ func (l *liveSync) add(repo string, rep syncengine.Report, err error) {
 		l.errs[repo] = err
 		return
 	}
+	l.unsynced[repo] = rep.Unsynced
 	l.toHost += len(rep.ToHost)
 	l.withheld += len(rep.Quarantined) + len(rep.Conflicts)
 }
@@ -74,6 +76,10 @@ func (l *liveSync) finish() {
 	for _, r := range l.repos {
 		if err := l.errs[r]; err != nil && l.failedFinal[r] {
 			fmt.Fprintf(errOut, "WARNING: the last sync of %s failed: %v\n  Its changes stay in the VM; run: sandbox sync once --repo %s\n", r, err, r)
+			continue
+		}
+		for _, u := range l.unsynced[r] {
+			fmt.Fprintf(errOut, "WARNING: not synced to the VM: %s\n", u)
 		}
 	}
 }

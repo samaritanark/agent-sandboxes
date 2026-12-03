@@ -1,11 +1,13 @@
 package syncagent
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/syncproto"
 )
@@ -107,7 +109,11 @@ func (p *partial) write(root *os.Root, h syncproto.Header, body []byte) (syncpro
 	if err := root.Chmod(p.tmp, mode); err != nil {
 		return syncproto.Header{Err: fmt.Sprintf("write-part %s: %v", h.Path, err)}, nil
 	}
-	if err := root.Rename(p.tmp, h.Path); err != nil {
+	err = rename(root, p.tmp, h.Path)
+	if errors.Is(err, syscall.EBUSY) {
+		err = replaceBusy(root, p.tmp, h.Path, mode)
+	}
+	if err != nil {
 		return syncproto.Header{Err: fmt.Sprintf("write-part %s: %v", h.Path, err)}, nil
 	}
 	fp, _, _ := fingerprint(root, h.Path)

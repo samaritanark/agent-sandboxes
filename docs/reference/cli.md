@@ -73,7 +73,8 @@ sandbox secret delete <NAME>
 sandbox sync review [--apply <ID> | --discard <ID>]
 sandbox sync once --repo <PATH>
   review lists the workspace changes the sync gate withheld from your
-  checkouts, with a diff, and applies or discards one. once runs one sync pass.
+  checkouts, with a diff, and applies or discards one; it first warns of any
+  repository whose sync is failing. once runs one sync pass.
 
 sandbox flows <SESSION_ID>  the session's gateway records (see Audit logs)
 

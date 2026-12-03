@@ -83,6 +83,7 @@ func (a *app) syncLoop(ep driver.SSHEndpoint, repo string, live context.Context,
 		if err == nil {
 			return ws, rep, nil
 		}
+		a.recordProblem(id, repo, syncengine.Report{}, err)
 		tries++
 		if passed {
 			tries, wait = 0, syncRetryBase // the connection worked for a while: start counting again
@@ -174,6 +175,7 @@ func (a *app) syncConn(ep driver.SSHEndpoint, repo, id, ws string, live context.
 			start := time.Now()
 			r, err := e.Sync()
 			a.recordLedger(id, r.Ledger)
+			a.recordProblem(id, repo, r, err)
 			passed = passed || err == nil
 			release()
 			if each != nil {
@@ -193,6 +195,7 @@ func (a *app) syncConn(ep driver.SSHEndpoint, repo, id, ws string, live context.
 	}
 	rep, err = e.Sync()
 	a.recordLedger(id, rep.Ledger)
+	a.recordProblem(id, repo, rep, err)
 	if err == nil {
 		e.SaveCache()
 	}
@@ -226,6 +229,9 @@ func (a *app) syncOnce(args []string) int {
 	}
 	for _, n := range rep.Notes {
 		fmt.Fprintf(a.env.Stdout, "  note: %s\n", n)
+	}
+	for _, u := range rep.Unsynced {
+		fmt.Fprintf(a.env.Stderr, "WARNING: not synced to the VM (tried again next pass): %s\n", u)
 	}
 	if len(rep.Quarantined)+len(rep.Conflicts) > 0 {
 		fmt.Fprintln(a.env.Stdout, "  See: sandbox sync review")
