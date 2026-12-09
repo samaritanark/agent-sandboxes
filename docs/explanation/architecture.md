@@ -132,8 +132,9 @@ placeholder; see [Security model](security-model.md#credential-brokering).
 Each launch copies the agent's configuration (from
 `~/.sandbox/agent-config/<agent>/`, which `sandbox onboard` fills) into the
 session as a writable copy, discarded at the end. The agent's conversation
-history is kept per agent, tier, and repository set in
-`/var/lib/sandbox/agent-history`, and for tier 1 only for the session.
+history is kept per agent, tier, and repository set (or one repository of the
+set, with `--history-repo`) in `/var/lib/sandbox/agent-history`, and for tier 1
+only for the session.
 
 ## Images
 

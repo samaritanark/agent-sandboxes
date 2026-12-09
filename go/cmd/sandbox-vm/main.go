@@ -165,14 +165,17 @@ func main() {
 		return
 	}
 	if len(os.Args) == 3 && os.Args[1] == resumeRepos {
-		repos, ok := cli.SessionRepos(os.Args[2], cliEnv())
+		repos, historyRepo, ok := cli.SessionHistoryRepos(os.Args[2], cliEnv())
 		if !ok {
 			os.Exit(1)
 		}
 		if repos == nil {
 			repos = []string{}
 		}
-		b, _ := json.Marshal(map[string][]string{"repos": repos})
+		b, _ := json.Marshal(struct {
+			Repos       []string `json:"repos"`
+			HistoryRepo string   `json:"history_repo,omitempty"`
+		}{repos, historyRepo})
 		os.Stdout.Write(append(b, '\n'))
 		return
 	}

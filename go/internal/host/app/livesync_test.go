@@ -139,7 +139,7 @@ func TestPrepareResume(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(vmdir, "while-away.txt"), []byte("x\n"), 0o644)
 	tr.resume = `{"repos":["` + repo + `","` + other + `"]}`
-	got, all := a.prepareResume(driver.SSHEndpoint{}, "ses-20261126-213445-5114")
+	got, all, _ := a.prepareResume(driver.SSHEndpoint{}, "ses-20261126-213445-5114")
 	if strings.Join(got, ",") != repo || !strings.Contains(out.String(), "WARNING: not syncing "+other) {
 		t.Errorf("%q\n%s", got, out.String())
 	}
@@ -151,7 +151,7 @@ func TestPrepareResume(t *testing.T) {
 	}
 	for _, bad := range []string{"", `{"repos":["rel"]}`, `{"repos":["` + repo + `"]} x`, `{"secrets":[],"repos":["` + repo + `"]}`} {
 		tr.resume = bad
-		if got, _ := a.prepareResume(driver.SSHEndpoint{}, "ses-20261126-213445-5114"); len(got) != 0 {
+		if got, _, _ := a.prepareResume(driver.SSHEndpoint{}, "ses-20261126-213445-5114"); len(got) != 0 {
 			t.Errorf("%q synced %q", bad, got)
 		}
 	}

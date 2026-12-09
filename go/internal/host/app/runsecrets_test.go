@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/brokerseal"
+	"github.com/samaritanark/agent-sandboxes/go/internal/historysync"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/brokerkey"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/driver"
 )
@@ -132,7 +133,8 @@ func TestRunBindingsOutputChecked(t *testing.T) {
 		`{}`, `{"secrets":["A"]}{}`, `{"secrets":["A"],"repos":[]} {}`, `[]`, `{"secrets":["../x"],"repos":[]}`, many + `],"repos":[]}`,
 		`{"stop":{"status":1,"message":"x"},"secrets":["A"],"repos":[]}`, `{"stop":{"status":1,"message":"x"},"repos":[]}`,
 		`{"stop":{"status":256,"message":"x"}}`, `{"stop":{"status":-1,"message":"x"}}`, `{"stop":{"status":1,"x":1}}`,
-		`{"stop":{"status":1,"message":"` + strings.Repeat("x", maxStopMessage+1) + `"}}`} {
+		`{"stop":{"status":1,"message":"` + strings.Repeat("x", maxStopMessage+1) + `"}}`,
+		`{"secrets":[],"repos":["/h/a"],"history_repo":"/h/b"}`, `{"stop":{"status":1,"message":"x"},"history_repo":"/h/a"}`} {
 		tr := &fakeTransport{release: goodRelease, bindings: bad}
 		if r := runState(t, tr, k, state, "run", "A", "gh_token"); r.rc != 1 || !strings.Contains(r.err, "invalid") || len(tr.runs) != 0 {
 			t.Errorf("%s: %+v", bad, r)
@@ -244,11 +246,11 @@ func TestRepoNamed(t *testing.T) {
 func TestRunRefusesUnnamedRepo(t *testing.T) {
 	state, k := secretState(t)
 	for bindings, want := range map[string]string{
-		`{"secrets":["GH_TOKEN"],"repos":["/Users/op/.ssh"]}`: "asked to sync /Users/op/.ssh",
-		`{"secrets":[],"repos":["rel"]}`:                      "invalid",
-		`{"secrets":[],"repos":["/a/../b"]}`:                  "invalid",
-		`{"secrets":[],"repos":["/a","/a"]}`:                  "invalid",
-		`{"secrets":[]}`:                                      "invalid",
+		`{"secrets":["GH_TOKEN"],"repos":["/Users/op/.ssh"]}`:                            "asked to sync /Users/op/.ssh",
+		`{"secrets":[],"repos":["rel"]}`:                                                 "invalid",
+		`{"secrets":[],"repos":["/a/../b"]}`:                                             "invalid",
+		`{"secrets":[],"repos":["/a","/a"]}`:                                             "invalid",
+		`{"secrets":[]}`:                                                                 "invalid",
 		`{"secrets":[],"repos":["/r0"` + strings.Repeat(`,"/r"`, 0) + manyRepos() + `]}`: fmt.Sprintf("more than %d", maxRepos),
 	} {
 		tr := &fakeTransport{release: goodRelease, bindings: bindings}
@@ -466,5 +468,31 @@ func tarNames(t *testing.T, b []byte) []string {
 			return out
 		}
 		out = append(out, h.Name)
+	}
+}
+
+// TestRunHistoryRepo: the pre-pass's history repository keys the launch's history by that
+// repository alone (the key the VM is given), and resume does the same from the record.
+func TestRunHistoryRepo(t *testing.T) {
+	state, _ := secretState(t)
+	home := filepath.Dir(state)
+	a, b := filepath.Join(home, "code", "a"), filepath.Join(home, "code", "b")
+	for _, r := range []string{a, b} {
+		os.MkdirAll(r, 0o755)
+	}
+	if got, hr, err := parseResumeRepos([]byte(`{"repos":["` + a + `","` + b + `"],"history_repo":"` + b + `"}`)); err != nil || hr != b || len(got) != 2 {
+		t.Errorf("resume: %q %q %v", got, hr, err)
+	}
+	if _, _, err := parseResumeRepos([]byte(`{"repos":["` + a + `"],"history_repo":"` + b + `"}`)); err == nil {
+		t.Error("resume took a history repository not among its repositories")
+	}
+	pp, err := parsePrepass([]byte(`{"secrets":[],"repos":["` + a + `","` + b + `"],"history_repo":"` + b + `"}`))
+	if err != nil || pp.HistoryRepo != b {
+		t.Fatalf("%+v %v", pp, err)
+	}
+	app := &app{env: Env{Home: home, StateDir: state, Stderr: io.Discard}, ctx: context.Background()}
+	env, _ := app.historyKeys(pp.Repos, pp.HistoryRepo)
+	if want := HistoryKeyEnv + "=" + historysync.ID(historysync.HomeIdentity("code/b")); len(env) != 1 || env[0] != want {
+		t.Errorf("key %q, want %s", env, want)
 	}
 }

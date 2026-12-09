@@ -223,6 +223,14 @@ const usageRuntime = `  --runtime <kata|gvisor>           Isolation runtime (def
                                     under the same runtime.
 `
 
+// usageHistoryRepo is run's --history-repo option (deviation.HistoryRepo).
+const usageHistoryRepo = `  --history-repo <path>             Tier 2/3: keep the agent's history with this
+                                    repository (one of the --repo paths) instead
+                                    of with the whole set, so repositories added
+                                    or dropped for context keep the same history
+                                    (also history_repo: in a profile).
+`
+
 // usage prints one of bin/sandbox's usage texts (captured by testdata/gen-usage.sh) and ends with
 // status 0, as every usage function there does.
 func (c *cmdCtx) usage(name string) {
@@ -233,6 +241,9 @@ func (c *cmdCtx) usage(name string) {
 	s := strings.NewReplacer("@VERSION@", c.env.version(), "@LOGS_DIR@", c.env.LogsDir).Replace(string(b))
 	if name == "usage_run" && deviation.Fixed(deviation.RuntimeChoice) {
 		s = strings.Replace(s, "  --i-accept-unmasked-secrets", usageRuntime+"  --i-accept-unmasked-secrets", 1)
+	}
+	if name == "usage_run" && deviation.Fixed(deviation.HistoryRepo) {
+		s = strings.Replace(s, "  --i-accept-unmasked-secrets", usageHistoryRepo+"  --i-accept-unmasked-secrets", 1)
 	}
 	io.WriteString(c.stdout, s)
 	panic(exit(0))

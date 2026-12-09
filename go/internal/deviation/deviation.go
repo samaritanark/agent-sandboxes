@@ -228,6 +228,12 @@ const (
 	// holds the overlay's minimum for the tier (log_retention_min_days_tier<N>) or null, and
 	// `cleanup` keeps every session younger than its tier's minimum.
 	RetentionMinimum ID = "retention-minimum"
+	// HistoryRepo: v2 kept a tier 2 or 3 agent's history per exact set of repositories, so adding
+	// a repository for context started an empty history. `run --history-repo <path>` (or
+	// history_repo: in a profile) names one of the launch's repositories whose history the session
+	// uses instead, whatever else is mounted (owner decision 2026-12-09, reversing the per-set-only
+	// rule of 2026-11-30 for launches that ask). The session record keeps it for resume.
+	HistoryRepo ID = "history-repo"
 )
 
 var (

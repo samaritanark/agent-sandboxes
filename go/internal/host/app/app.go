@@ -280,17 +280,17 @@ func (a *app) proxy(args []string) int {
 		}
 		live := a.startLiveSync(ep, prep.synced)
 		defer live.finish()
-		env, rekey := a.historyKeys(prep.synced)
+		env, rekey := a.historyKeys(prep.synced, prep.historyRepo)
 		extra = append(extra, env...)
 		a.syncHistory(ep, false, rekey...)
 		stopHistory = a.historyWhileAttached(ep)
 	}
 	if len(args) > 1 && args[0] == "resume" {
 		if id := resumeSessionID(args[1:]); id != "" {
-			synced, repos := a.prepareResume(ep, id)
+			synced, repos, historyRepo := a.prepareResume(ep, id)
 			live := a.startLiveSync(ep, synced)
 			defer live.finish()
-			env, rekey := a.historyKeys(repos) // a session torn down is launched again with it
+			env, rekey := a.historyKeys(repos, historyRepo) // a session torn down is launched again with it
 			extra = append(extra, env...)
 			a.syncHistory(ep, false, rekey...)
 			stopHistory = a.historyWhileAttached(ep)

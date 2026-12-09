@@ -3,6 +3,7 @@ package audit
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
@@ -42,5 +43,22 @@ func TestFixAuditDomainsAsData(t *testing.T) {
 		if err != nil || len(vs[0].Get("allowed_domains").Arr) != 1 || vs[0].Get("allowed_domains").Arr[0].Str != d {
 			t.Errorf("fixed: %q recorded as %s", d, b)
 		}
+	}
+}
+
+// TestSessionJSONHistoryRepo: the record keeps a launch's history repository for resume, and
+// leaves the field out when there is none (as v2's record has no such field).
+func TestSessionJSONHistoryRepo(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := WriteSessionJSON(dir, Session{ID: "s", Agent: "a", Tier: "3", Repos: []string{"/h/a", "/h/b"}, HistoryRepo: "/h/b"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "session.json"))
+	if !strings.Contains(string(b), `"history_repo": "/h/b"`) {
+		t.Errorf("%s", b)
+	}
+	WriteSessionJSON(dir, Session{ID: "s", Agent: "a", Tier: "3", Repos: []string{"/h/a"}})
+	if b, _ := os.ReadFile(filepath.Join(dir, "session.json")); strings.Contains(string(b), "history_repo") {
+		t.Errorf("without one: %s", b)
 	}
 }

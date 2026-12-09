@@ -38,6 +38,8 @@ type Prepass struct {
 	InfraHosts  []string     `json:"infra_hosts,omitempty"`
 	// OpencodeBaseURL is an opencode launch's endpoint, which the host binds its API key to.
 	OpencodeBaseURL string `json:"opencode_base_url,omitempty"`
+	// HistoryRepo is the one of Repos the agent's history is kept with ("" for the whole set).
+	HistoryRepo string `json:"history_repo,omitempty"`
 }
 
 // PrepassStop is the pre-pass's answer when run would stop before binding anything: the status
@@ -89,6 +91,7 @@ func RunPrepassTo(args []string, env Env, stderr io.Writer) (p Prepass, ok bool,
 		}
 	}
 	p.Repos = s.Repos
+	p.HistoryRepo = s.HistoryRepo
 	if s.Agent == "opencode" {
 		p.OpencodeBaseURL = s.BaseURL
 	}

@@ -333,3 +333,40 @@ func TestClaudeJSONTrust(t *testing.T) {
 		}
 	}
 }
+
+// TestSetUpAgentHistoryRepo: with a history repository, the VM's own key is that repository's
+// copy alone, so the host's key (its ID) makes the legacy key that one copy's and never the whole
+// set's; the banner names the repository.
+func TestSetUpAgentHistoryRepo(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".sandbox", "agent-config", "claude"), 0o700)
+	var out bytes.Buffer
+	c := &cmdCtx{env: Env{Env: config.Env{Home: home},
+		CredentialPresent: func(ref string) bool { return ref == "agent.claude" },
+		CredentialBinding: func(ref string) (brokerseal.Binding, bool) {
+			return brokerseal.Binding{Hosts: []string{"api.anthropic.com"}, Inject: "bearer"}, ref == "agent.claude"
+		}}, stdout: &out, stderr: io.Discard}
+	mk := func(copies ...string) *sessionspec.Spec {
+		sp := &sessionspec.Spec{Agent: "claude", Tier: 3, Egress: sessionspec.Egress{Allow: []string{"api.anthropic.com"}}}
+		for _, cp := range copies {
+			sp.Mounts = append(sp.Mounts, sessionspec.Mount{Kind: sessionspec.Workspace, Source: sessionspec.WorkspaceStore + "/" + cp, Target: "/workspace/" + cp})
+		}
+		return sp
+	}
+	s := LaunchSpec{Agent: "claude", Repos: []string{"/h/code/other", "/h/code/rbac"}, HistoryRepo: "/h/code/rbac"}
+	if f := c.setUpAgent(mk("0123456789abcdef", "fedcba9876543210"), s, SessionRecord{ID: "ses-20261126-213445-5114"}); f.HistoryKey != "fedcba9876543210" || f.LegacyKey != "" {
+		t.Errorf("VM's own key: %+v", f)
+	}
+	if !strings.Contains(out.String(), "history kept for this agent, tier, and rbac (--history-repo)") {
+		t.Errorf("banner %q", out.String())
+	}
+	hk := *c
+	hk.env.Getenv = func(k string) string { return map[string]string{HistoryKeyEnv: "00112233445566778899aabbccddeeff"}[k] }
+	if f := hk.setUpAgent(mk("0123456789abcdef", "fedcba9876543210"), s, SessionRecord{ID: "ses-20261126-213445-5114"}); f.HistoryKey != "00112233445566778899aabbccddeeff" || f.LegacyKey != "fedcba9876543210" {
+		t.Errorf("host key: %+v", f)
+	}
+	// the copies not lining up with the repositories: the host's key, and nothing moved into it
+	if f := hk.setUpAgent(mk("0123456789abcdef"), s, SessionRecord{ID: "ses-20261126-213445-5114"}); f.HistoryKey != "00112233445566778899aabbccddeeff" || f.LegacyKey != "" {
+		t.Errorf("mismatch: %+v", f)
+	}
+}

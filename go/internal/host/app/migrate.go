@@ -246,7 +246,7 @@ func (a *app) historyKey(repos []string) (string, bool) {
 		}
 		local = append(local, l)
 	}
-	env, _ := a.historyKeys(local)
+	env, _ := a.historyKeys(local, "")
 	return strings.TrimPrefix(env[0], HistoryKeyEnv+"="), true
 }
 

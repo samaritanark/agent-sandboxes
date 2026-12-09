@@ -66,6 +66,8 @@ type prepass struct {
 	OpencodeBaseURL string
 	// Stop is set when run would stop before binding anything (cli.PrepassStop): nothing else is.
 	Stop *prepassStop
+	// HistoryRepo is the one of Repos the agent's history is kept with ("" for the whole set).
+	HistoryRepo string
 }
 
 // prepassStop is cli.PrepassStop: the status run would end with and what it would print.
@@ -105,6 +107,7 @@ func parsePrepass(b []byte) (prepass, error) {
 		InfraHosts  []string     `json:"infra_hosts"`
 		Opencode    string       `json:"opencode_base_url"`
 		Stop        *prepassStop `json:"stop"`
+		HistoryRepo string       `json:"history_repo"`
 	}
 	fail := func(e error) (prepass, error) { return prepass{}, e }
 	if err := dec.Decode(&out); err != nil {
@@ -114,7 +117,7 @@ func parsePrepass(b []byte) (prepass, error) {
 		return fail(errors.New("trailing data"))
 	}
 	if out.Stop != nil {
-		if out.Secrets != nil || out.Repos != nil || out.InfraTokens != nil || out.InfraHosts != nil || out.Opencode != "" {
+		if out.Secrets != nil || out.Repos != nil || out.InfraTokens != nil || out.InfraHosts != nil || out.Opencode != "" || out.HistoryRepo != "" {
 			return fail(errors.New("a stop with a launch"))
 		}
 		if out.Stop.Status < 0 || out.Stop.Status > 255 || len(out.Stop.Message) > maxStopMessage {
@@ -172,7 +175,11 @@ func parsePrepass(b []byte) (prepass, error) {
 	if len(out.Opencode) > 2048 || strings.ContainsAny(out.Opencode, "\x00\n\r") {
 		return fail(errors.New("not a URL for opencode"))
 	}
-	return prepass{Secrets: names, Repos: repos, InfraTokens: out.InfraTokens, InfraHosts: out.InfraHosts, OpencodeBaseURL: out.Opencode}, nil
+	if out.HistoryRepo != "" && !seen["\x00"+out.HistoryRepo] {
+		return fail(fmt.Errorf("history repository %q is not one of the launch's repositories", out.HistoryRepo))
+	}
+	return prepass{Secrets: names, Repos: repos, InfraTokens: out.InfraTokens, InfraHosts: out.InfraHosts, OpencodeBaseURL: out.Opencode,
+		HistoryRepo: out.HistoryRepo}, nil
 }
 
 // words are the identifier-like words in b: a secret name is mentioned only as a whole word.
@@ -260,6 +267,11 @@ func absRepos(args []string, wd string) []string {
 			i++
 		case strings.HasPrefix(a, "--repo="):
 			out[i] = "--repo=" + fix(a[len("--repo="):])
+		case a == "--history-repo" && i+1 < len(out):
+			out[i+1] = fix(out[i+1])
+			i++
+		case strings.HasPrefix(a, "--history-repo="):
+			out[i] = "--history-repo=" + fix(a[len("--history-repo="):])
 		case a == "--infra-token" && i+1 < len(out):
 			out[i+1] = token(out[i+1])
 			i++
@@ -339,6 +351,7 @@ func (a *app) readSecret(name string) (v []byte, absent bool, err error) {
 // clusters for the run (KubeEnv), and the host endpoints to declare.
 type runPrep struct {
 	synced         []string
+	historyRepo    string // the one of synced the agent's history is kept with ("" for the whole set)
 	opencodeConfig string
 	kube           string
 	endpoints      []netip.AddrPort
@@ -419,6 +432,7 @@ func (a *app) prepareRun(ep driver.SSHEndpoint, args []string, archive []byte) (
 		}
 	}
 	p.synced = a.syncAndMirror(ep, repos)
+	p.historyRepo = pp.HistoryRepo
 	return p
 }
 
@@ -708,15 +722,15 @@ func resumeSessionID(args []string) string {
 // names them from the session's record; the host takes only those it has synced before (it keeps
 // sync state for each), so the VM cannot have it read any other directory, and warns about the
 // rest. When the VM cannot say, nothing is synced and resume goes on.
-func (a *app) prepareResume(ep driver.SSHEndpoint, id string) (synced, repos []string) {
+func (a *app) prepareResume(ep driver.SSHEndpoint, id string) (synced, repos []string, historyRepo string) {
 	out, err := a.env.Transport.Output(a.ctx, ep, a.vmArgv(ResumeRepos, id), maxBindingsOutput)
 	if err != nil {
-		return nil, nil
+		return nil, nil, ""
 	}
-	repos, err = parseResumeRepos(out)
+	repos, historyRepo, err = parseResumeRepos(out)
 	if err != nil {
 		fmt.Fprintf(a.env.Stderr, "WARNING: the sandbox VM's list of this session's repositories is invalid; they are not synced.\n")
-		return nil, nil
+		return nil, nil, ""
 	}
 	var known []string
 	for _, r := range repos {
@@ -730,30 +744,32 @@ func (a *app) prepareResume(ep driver.SSHEndpoint, id string) (synced, repos []s
 		fmt.Fprintf(a.env.Stderr, "WARNING: not syncing %s: this host has not synced it into the sandbox VM before.\n", r)
 	}
 	if len(known) != len(repos) {
-		repos = nil // keyed only by what this host has synced: the VM keeps its own key then
+		repos, historyRepo = nil, "" // keyed only by what this host has synced: the VM keeps its own key then
 	}
-	return a.syncAndMirror(ep, known), repos
+	return a.syncAndMirror(ep, known), repos, historyRepo
 }
 
-// parseResumeRepos reads the helper's {"repos":[...]} as strictly as the run's pre-pass.
-func parseResumeRepos(b []byte) ([]string, error) {
+// parseResumeRepos reads the helper's {"repos":[...],"history_repo":"..."} as strictly as the
+// run's pre-pass.
+func parseResumeRepos(b []byte) ([]string, string, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var out struct {
-		Repos *[]string `json:"repos"`
+		Repos       *[]string `json:"repos"`
+		HistoryRepo string    `json:"history_repo"`
 	}
 	if err := dec.Decode(&out); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("trailing data")
+		return nil, "", errors.New("trailing data")
 	}
 	if out.Repos == nil {
-		return nil, errors.New("a field is missing")
+		return nil, "", errors.New("a field is missing")
 	}
-	raw, _ := json.Marshal(map[string][]string{"secrets": {}, "repos": *out.Repos})
+	raw, _ := json.Marshal(map[string]any{"secrets": []string{}, "repos": *out.Repos, "history_repo": out.HistoryRepo})
 	p, err := parsePrepass(raw)
-	return p.Repos, err
+	return p.Repos, p.HistoryRepo, err
 }
 
 // overlaySetting is the operator's overlay as v2 resolved it (resolve_overlay_path):

@@ -154,7 +154,7 @@ reaches the VM.
 ## Profiles
 
 A profile is a named YAML bundle (`tier`, and optionally `agent`,
-`default_repo`, `extra_allowed_domains`, `secrets`, `mcps`, `services`). In v3
+`default_repo`, `history_repo`, `extra_allowed_domains`, `secrets`, `mcps`, `services`). In v3
 a profile's `secrets:` reach a session only through each secret's binding. See
 [Profiles and overlays](../how-to/profiles-and-overlays.md) for the full field
 reference and `sandbox profile save`.

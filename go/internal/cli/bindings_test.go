@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
 )
 
 func bindingsHome(t *testing.T) Env {
@@ -84,6 +86,49 @@ func TestRunBindings(t *testing.T) {
 	}
 	if _, err := os.Stat(e.LogsDir); err == nil {
 		t.Error("the pre-pass wrote the logs directory")
+	}
+}
+
+// TestPrepassHistoryRepo: --history-repo (or a profile's history_repo:) names one of the launch's
+// repositories, as written there, at tier 2 or 3; anything else stops the launch with why.
+func TestPrepassHistoryRepo(t *testing.T) {
+	e := bindingsHome(t)
+	// v2 had no such option
+	if _, ok, rc := RunPrepass([]string{"--history-repo", "/x"}, e); ok || rc != 1 {
+		t.Errorf("legacy mode took --history-repo: %v %d", ok, rc)
+	}
+	defer deviation.Force(deviation.HistoryRepo)()
+	a, b := e.Home+"/code/a", e.Home+"/code/b"
+	cases := []struct {
+		args []string
+		want string // the history repository, or the stop's message
+		ok   bool
+	}{
+		{[]string{"--tier", "2", "--repo", a, "--repo", b, "--history-repo", b}, b, true},
+		{[]string{"--tier", "2", "--repo", a, "--repo", b, "--history-repo=~/code/b/"}, b, true},
+		{[]string{"--tier", "2", "--repo", a, "--repo", b}, "", true},
+		{[]string{"--tier", "2", "--repo", a, "--history-repo", b}, "--history-repo " + b + " is not one of this launch's repositories", false},
+		{[]string{"--repo", a, "--history-repo", a}, "--history-repo needs tier 2 or 3", false},
+	}
+	for _, tc := range cases {
+		var errb bytes.Buffer
+		p, ok, _ := RunPrepassTo(tc.args, e, &errb)
+		switch {
+		case ok != tc.ok:
+			t.Errorf("%q: ok %v, %q", tc.args, ok, errb.String())
+		case ok && p.HistoryRepo != tc.want:
+			t.Errorf("%q: history repo %q", tc.args, p.HistoryRepo)
+		case !ok && !strings.Contains(errb.String(), tc.want):
+			t.Errorf("%q: %q", tc.args, errb.String())
+		}
+	}
+	// from a profile; the command line wins
+	os.WriteFile(filepath.Join(e.Home, ".sandbox", "profiles", "h.yaml"), []byte("tier: 2\nhistory_repo: ~/code/a\n"), 0o644)
+	if p, ok, _ := RunPrepass([]string{"--profile", "h", "--repo", a, "--repo", b}, e); !ok || p.HistoryRepo != a {
+		t.Errorf("profile: %+v %v", p, ok)
+	}
+	if p, ok, _ := RunPrepass([]string{"--profile", "h", "--repo", a, "--repo", b, "--history-repo", b}, e); !ok || p.HistoryRepo != b {
+		t.Errorf("command line over profile: %+v %v", p, ok)
 	}
 }
 

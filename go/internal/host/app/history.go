@@ -96,9 +96,18 @@ func (a *app) historyID(repo, mode string) string {
 // historyKeys is the launch setting that names repos' history key (nothing for no repos), and,
 // when the VM kept their history under another key before (its own repository IDs), the move
 // from that one ("OLD:NEW") for the exchange before the launch.
-func (a *app) historyKeys(repos []string) (env, rekey []string) {
+//
+// With historyRepo (one of repos, `run --history-repo`), the key is that repository's alone, as if
+// it were launched by itself, so the repositories mounted beside it for context do not change it.
+func (a *app) historyKeys(repos []string, historyRepo string) (env, rekey []string) {
 	if len(repos) == 0 {
 		return nil, nil
+	}
+	for _, r := range repos {
+		if historyRepo != "" && r == historyRepo {
+			repos = []string{historyRepo}
+			break
+		}
 	}
 	mode := a.historyKeyMode()
 	ids := make([]string, 0, len(repos))

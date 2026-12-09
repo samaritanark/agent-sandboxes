@@ -180,6 +180,18 @@ func (c *cmdCtx) setUpAgent(spec *sessionspec.Spec, s LaunchSpec, rec SessionRec
 				copies = append(copies, m.Source)
 			}
 		}
+		// with a history repository, the key is that one copy's (the workspace mounts follow
+		// s.Repos), so the VM's own key, and any history kept under it, is the repository's alone
+		// and never the whole set's
+		narrowed := s.HistoryRepo == ""
+		if !narrowed && len(copies) == len(s.Repos) {
+			for i, r := range s.Repos {
+				if r == s.HistoryRepo {
+					copies, narrowed = copies[i:i+1], true
+					break
+				}
+			}
+		}
 		if len(copies) > 0 {
 			// the host names the set the same way on every machine (HistoryKeyEnv); without it,
 			// the VM's own repository IDs, which only this machine shares
@@ -187,12 +199,18 @@ func (c *cmdCtx) setUpAgent(spec *sessionspec.Spec, s LaunchSpec, rec SessionRec
 			if k := c.getenv(HistoryKeyEnv); historyKeyRE.MatchString(k) && k != f.HistoryKey {
 				f.HistoryKey, f.LegacyKey = k, f.HistoryKey
 			}
+			if !narrowed {
+				f.LegacyKey = "" // never move the whole set's history into one repository's key
+			}
 			history = sessionspec.HistoryPath(s.Agent, spec.Tier, f.HistoryKey)
 		}
 	}
 	spec.Mounts = append(spec.Mounts, sessionspec.Mount{Kind: sessionspec.History, Source: history, Target: ad.historyDir})
-	c.out("==> %s: credential brokered to %s; configuration re-staged; history %s", s.Agent, strings.Join(ad.hosts, ", "),
-		map[bool]string{true: "kept for this agent, tier, and repository set", false: "kept for this session only"}[f.HistoryKey != ""])
+	kept := map[bool]string{true: "kept for this agent, tier, and repository set", false: "kept for this session only"}[f.HistoryKey != ""]
+	if f.HistoryKey != "" && s.HistoryRepo != "" {
+		kept = "kept for this agent, tier, and " + path.Base(s.HistoryRepo) + " (--history-repo)"
+	}
+	c.out("==> %s: credential brokered to %s; configuration re-staged; history %s", s.Agent, strings.Join(ad.hosts, ", "), kept)
 	return f
 }
 

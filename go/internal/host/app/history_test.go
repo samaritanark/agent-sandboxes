@@ -30,7 +30,7 @@ func TestHistoryKeys(t *testing.T) {
 		}}, ctx: context.Background()}
 	resolved := func(p string) string { r, _ := filepath.EvalSymlinks(p); return filepath.ToSlash(r) }
 
-	env, rekey := a.historyKeys([]string{repo})
+	env, rekey := a.historyKeys([]string{repo}, "")
 	want := historysync.ID(historysync.HomeIdentity("code/r"))
 	if len(env) != 1 || env[0] != HistoryKeyEnv+"="+want {
 		t.Errorf("home key: %q, want %s", env, want)
@@ -40,33 +40,42 @@ func TestHistoryKeys(t *testing.T) {
 		t.Errorf("rekey %q", rekey)
 	}
 	// a repository outside the home is known by its full path
-	if env, _ := a.historyKeys([]string{other}); env[0] != HistoryKeyEnv+"="+historysync.ID(historysync.PathIdentity(resolved(other))) {
+	if env, _ := a.historyKeys([]string{other}, ""); env[0] != HistoryKeyEnv+"="+historysync.ID(historysync.PathIdentity(resolved(other))) {
 		t.Errorf("outside the home: %q", env)
 	}
 	// the home itself is not below it: known by its full path
-	if env, _ := a.historyKeys([]string{home}); env[0] != HistoryKeyEnv+"="+historysync.ID(historysync.PathIdentity(resolved(home))) {
+	if env, _ := a.historyKeys([]string{home}, ""); env[0] != HistoryKeyEnv+"="+historysync.ID(historysync.PathIdentity(resolved(home))) {
 		t.Errorf("the home: %q", env)
 	}
 	// several: the sorted IDs, hashed, whatever the order
-	e1, _ := a.historyKeys([]string{repo, other})
-	e2, _ := a.historyKeys([]string{other, repo})
+	e1, _ := a.historyKeys([]string{repo, other}, "")
+	e2, _ := a.historyKeys([]string{other, repo}, "")
 	if e1[0] != e2[0] || len(strings.TrimPrefix(e1[0], HistoryKeyEnv+"=")) != 32 {
 		t.Errorf("set keys %q %q", e1, e2)
 	}
-	if env, rekey := a.historyKeys(nil); env != nil || rekey != nil {
+	if env, rekey := a.historyKeys(nil, ""); env != nil || rekey != nil {
 		t.Error("a launch without repositories has a key")
+	}
+	// a history repository: its key alone, the same as launching it by itself, whatever is beside
+	// it, and the move from its VM ID alone, never the whole set's
+	if env, rekey := a.historyKeys([]string{other, repo}, repo); env[0] != HistoryKeyEnv+"="+want || len(rekey) != 1 || rekey[0] != old+":"+want {
+		t.Errorf("history repo: %q %q", env, rekey)
+	}
+	// one not among the repositories is ignored: the set's key
+	if env, _ := a.historyKeys([]string{repo, other}, "/nowhere"); env[0] != e1[0] {
+		t.Errorf("stray history repo: %q", env)
 	}
 
 	os.WriteFile(filepath.Join(state, "config.yaml"), []byte("history-key: remote\n"), 0o600)
-	if env, _ := a.historyKeys([]string{repo}); env[0] != HistoryKeyEnv+"="+historysync.ID("remote:github.com/org/r") {
+	if env, _ := a.historyKeys([]string{repo}, ""); env[0] != HistoryKeyEnv+"="+historysync.ID("remote:github.com/org/r") {
 		t.Errorf("remote key: %q", env)
 	}
 	os.WriteFile(filepath.Join(state, "config.yaml"), []byte("history-key: path # per machine\n"), 0o600)
-	if env, _ := a.historyKeys([]string{repo}); env[0] != HistoryKeyEnv+"="+historysync.ID(historysync.PathIdentity(resolved(repo))) {
+	if env, _ := a.historyKeys([]string{repo}, ""); env[0] != HistoryKeyEnv+"="+historysync.ID(historysync.PathIdentity(resolved(repo))) {
 		t.Errorf("path key: %q", env)
 	}
 	os.WriteFile(filepath.Join(state, "config.yaml"), []byte("history-key: bogus\n"), 0o600)
-	if env, _ := a.historyKeys([]string{repo}); env[0] != HistoryKeyEnv+"="+want || !strings.Contains(errb.String(), `history-key: "bogus"`) {
+	if env, _ := a.historyKeys([]string{repo}, ""); env[0] != HistoryKeyEnv+"="+want || !strings.Contains(errb.String(), `history-key: "bogus"`) {
 		t.Errorf("unknown mode: %q %s", env, errb.String())
 	}
 }

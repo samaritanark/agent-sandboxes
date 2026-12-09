@@ -10,6 +10,7 @@ import (
 	"github.com/samaritanark/agent-sandboxes/go/internal/audit"
 	"github.com/samaritanark/agent-sandboxes/go/internal/bashcompat"
 	"github.com/samaritanark/agent-sandboxes/go/internal/config"
+	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
 	"github.com/samaritanark/agent-sandboxes/go/internal/jqjson"
 	"github.com/samaritanark/agent-sandboxes/go/internal/tier"
 	"github.com/samaritanark/agent-sandboxes/go/internal/workspace"
@@ -327,7 +328,8 @@ func (c *cmdCtx) recreateOnSandboxd(sessionID string, keepAlive, acceptUnmasked,
 	c.recheckGates(logDir, agent, tierV, repos, acceptUnmasked, acceptUnvetted, acceptDrift)
 	s := LaunchSpec{Agent: agent, Tier: tierV, Repos: repos, Name: jqRawField(rec, "name", ""),
 		Profile: jqRawField(rec, "profile", ""), Overlay: jqRawField(rec, "overlay", ""),
-		Domains: c.resumeExtras(rec, agent, tierV), KeepAlive: keepAlive, Runtime: jqRawField(rec, "runtime", "")}
+		Domains: c.resumeExtras(rec, agent, tierV), KeepAlive: keepAlive, Runtime: jqRawField(rec, "runtime", ""),
+		HistoryRepo: recordHistoryRepo(rec, repos)}
 	var mcps, services string
 	if s.Profile != "" && !config.IsNumericProfile(s.Profile) {
 		if p, ok := config.FindProfilePath(c.env.Env, s.Profile); ok {
@@ -385,17 +387,39 @@ var resumeSessionIDRE = regexp.MustCompile(`^ses-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$`
 // SessionRepos is the repositories session id's record names (the host syncs them before a
 // resume); ok is false when there is no such record.
 func SessionRepos(id string, env Env) (repos []string, ok bool) {
+	repos, _, ok = SessionHistoryRepos(id, env)
+	return repos, ok
+}
+
+// SessionHistoryRepos is SessionRepos with the session's history repository ("" when its history
+// is kept with the whole set).
+func SessionHistoryRepos(id string, env Env) (repos []string, historyRepo string, ok bool) {
 	if !resumeSessionIDRE.MatchString(id) {
-		return nil, false
+		return nil, "", false
 	}
 	rec, ok := sessionRecord(filepath.Join(env.LogsDir, id, "session.json"))
 	if !ok {
-		return nil, false
+		return nil, "", false
 	}
 	for _, r := range jqLines(rec.Get("repos")) {
 		if r != "" {
 			repos = append(repos, r)
 		}
 	}
-	return repos, true
+	return repos, recordHistoryRepo(rec, repos), true
+}
+
+// recordHistoryRepo is a session record's history_repo when it is one of the session's repos;
+// otherwise (none, or a record edited to name another) "", the whole set.
+func recordHistoryRepo(rec jqjson.Value, repos []string) string {
+	if !deviation.Fixed(deviation.HistoryRepo) {
+		return ""
+	}
+	hr := jqRawField(rec, "history_repo", "")
+	for _, r := range repos {
+		if hr != "" && r == hr {
+			return hr
+		}
+	}
+	return ""
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
+
 	"github.com/samaritanark/agent-sandboxes/go/internal/sessionspec"
 )
 
@@ -132,5 +134,28 @@ func TestSessionRepos(t *testing.T) {
 		if _, ok := SessionRepos(bad, Env{LogsDir: logs}); ok {
 			t.Errorf("%q read", bad)
 		}
+	}
+}
+
+// TestSessionHistoryRepos: a record's history_repo comes back for resume only when it is one of the
+// session's repositories (and, in legacy mode, never).
+func TestSessionHistoryRepos(t *testing.T) {
+	logs := t.TempDir()
+	id := "ses-20261126-213445-5114"
+	os.MkdirAll(filepath.Join(logs, id), 0o755)
+	write := func(hr string) {
+		os.WriteFile(filepath.Join(logs, id, "session.json"), []byte(`{"id":"`+id+`","repos":["/h/a","/h/b"],"history_repo":"`+hr+`"}`), 0o644)
+	}
+	write("/h/b")
+	if _, hr, ok := SessionHistoryRepos(id, Env{LogsDir: logs}); !ok || hr != "" {
+		t.Errorf("legacy mode: %q %v", hr, ok)
+	}
+	defer deviation.Force(deviation.HistoryRepo)()
+	if r, hr, ok := SessionHistoryRepos(id, Env{LogsDir: logs}); !ok || hr != "/h/b" || strings.Join(r, ",") != "/h/a,/h/b" {
+		t.Errorf("%q %q %v", r, hr, ok)
+	}
+	write("/h/c")
+	if _, hr, ok := SessionHistoryRepos(id, Env{LogsDir: logs}); !ok || hr != "" {
+		t.Errorf("not one of the repositories: %q", hr)
 	}
 }

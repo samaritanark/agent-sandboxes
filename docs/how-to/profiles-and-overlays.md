@@ -17,6 +17,9 @@ tier: 2                           # required — passes the same validate_tier c
 agent: codex                      # optional — used when --agent is absent; if
                                   #   neither is set, run falls back to claude
 default_repo: ~/repos/dev-app     # optional; used when --repo is absent
+history_repo: ~/repos/dev-app     # optional, tier 2/3; keep the agent's history with
+                                  #   this repo (one of the launch's) instead of the
+                                  #   whole set; --history-repo overrides it
 extra_allowed_domains:            # optional; merged with --allow-domain
   - api.dev-app.example.com
 secrets: []                       # host-side secrets the session gets (see Secret store)

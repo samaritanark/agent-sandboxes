@@ -138,6 +138,9 @@ type Session struct {
 	// Runtime is the session's runtime (deviation.RuntimeChoice); "" leaves it out of the record.
 	Runtime         string
 	InfraKubeconfig bool
+	// HistoryRepo is the one of Repos the agent's history is kept with (deviation.HistoryRepo);
+	// "" leaves it out of the record.
+	HistoryRepo string
 }
 
 // WriteSessionJSON is audit_write_session_json: it writes <logDir>/session.json and returns the
@@ -190,6 +193,9 @@ func WriteSessionJSON(logDir string, s Session) (string, error) {
 		"retention_days", retention(s))
 	if s.Runtime != "" {
 		v, _ = v.Set("runtime", Str(s.Runtime))
+	}
+	if s.HistoryRepo != "" {
+		v, _ = v.Set("history_repo", Str(s.HistoryRepo))
 	}
 	return line, os.WriteFile(p, []byte(Encode(v)), 0o666)
 }

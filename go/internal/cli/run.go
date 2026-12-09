@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -35,6 +36,10 @@ type LaunchSpec struct {
 	HomeDir                             string // SANDBOX_AGENT_HOME_OVERRIDE
 	HasSecrets                          bool
 	Kube                                []KubeCluster // tier 3's clusters, as the host read them (runkube.go)
+
+	// HistoryRepo is the one of Repos whose agent history the session keeps (deviation.HistoryRepo);
+	// "" keys the history by the whole set of Repos.
+	HistoryRepo string
 }
 
 var (
@@ -181,6 +186,7 @@ func runDecide(c *cmdCtx, args []string) LaunchSpec {
 			s.DryRun = true
 		case val("--name", func(v string) { s.Name = v }):
 		case deviation.Fixed(deviation.RuntimeChoice) && val("--runtime", func(v string) { s.Runtime = v }):
+		case deviation.Fixed(deviation.HistoryRepo) && val("--history-repo", func(v string) { s.HistoryRepo = v }):
 		case a == "--keep-alive":
 			s.KeepAlive = true
 		case a == "--i-accept-unmasked-secrets":
@@ -258,6 +264,12 @@ func runDecide(c *cmdCtx, args []string) LaunchSpec {
 			if dr := config.ExtractYAMLScalar(p, "default_repo"); dr != "" && len(s.Repos) == 0 {
 				s.Repos = append(s.Repos, c.tildeExpand(dr))
 				c.out("    default_repo: %s", dr)
+			}
+			if deviation.Fixed(deviation.HistoryRepo) && s.HistoryRepo == "" {
+				if hr := config.ExtractYAMLScalar(p, "history_repo"); hr != "" {
+					s.HistoryRepo = hr
+					c.out("    history_repo: %s", hr)
+				}
 			}
 			for _, d := range config.ExtractYAMLList(p, "extra_allowed_domains") {
 				if d != "" {
@@ -342,6 +354,9 @@ func runDecide(c *cmdCtx, args []string) LaunchSpec {
 		if dup := firstDuplicate(xargsBasenames(s.Repos)); dup != "" {
 			c.die("duplicate --repo basename '%s' — rename one repo or symlink it before passing both.", dup)
 		}
+	}
+	if s.HistoryRepo != "" {
+		s.HistoryRepo = c.historyRepo(s)
 	}
 
 	// Infra tokens: NAME=PATH (when NAME is an env name) or a bare PATH.
@@ -550,4 +565,21 @@ func cmdRun(c *cmdCtx, args []string) {
 		return
 	}
 	c.die("'run' is not yet available in the Go port of the sandbox CLI: the launch decisions are made and the session recorded, but the session runtime (sandboxd) does not exist yet.")
+}
+
+// historyRepo is the launch's --history-repo (or profile history_repo:) as the one of s.Repos it
+// names, or a stop: it needs tier 2 or 3 (tier 1 keeps no history) and must be one of the
+// launch's repositories, compared as cleaned absolute paths.
+func (c *cmdCtx) historyRepo(s LaunchSpec) string {
+	if s.Tier != "2" && s.Tier != "3" {
+		c.die("--history-repo needs tier 2 or 3: tier %s keeps no agent history.", s.Tier)
+	}
+	want := filepath.Clean(c.tildeExpand(s.HistoryRepo))
+	for _, r := range s.Repos {
+		if filepath.Clean(r) == want {
+			return r
+		}
+	}
+	c.die("--history-repo %s is not one of this launch's repositories; pass it with --repo as well.", s.HistoryRepo)
+	return ""
 }

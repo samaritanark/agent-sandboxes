@@ -62,6 +62,12 @@ An agent's conversation history (Claude Code's `projects/`, Codex's
 
 - per agent, per tier, and per set of repositories, so `/resume` in the agent
   finds earlier conversations on the same repositories at the same tier;
+- or, with `--history-repo <path>` (one of the `--repo` paths, or
+  `history_repo:` in a profile), per agent, tier, and that one repository, so
+  repositories you add or drop for context keep the same history. A launch of
+  that repository by itself shares it too. Two sessions using it at once each
+  keep their own conversations, and the agent's memory files keep the later
+  change;
 - never shared between tiers, so a lower-tier conversation cannot feed an agent
   that holds higher-tier access;
 - at tier 1, only for the session.
