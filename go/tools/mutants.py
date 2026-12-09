@@ -1391,10 +1391,10 @@ m("internal/sandboxd/daemon/daemon.go", '\t\tm := runtime.MicroVM{ID: cid, Runti
 # ---- the sync during resume (2026-11-26)
 m("internal/host/app/runsecrets.go", '\t\t\tif _, err = os.Stat(filepath.Join(a.env.StateDir, "sync", rid, "state.json")); err == nil {', '\t\t\tif true {', "TestPrepareResume", pkg="host/app")
 m("internal/host/app/runsecrets.go", '\t\t\tif sessionIDRE.MatchString(a) {\n\t\t\t\treturn a\n\t\t\t}', '\t\t\treturn a', "TestPrepareResume", pkg="host/app")
-m("internal/host/app/runsecrets.go", '\t\treturn nil, err\n\t}\n\tif _, err := dec.Token(); err != io.EOF {\n\t\treturn nil, errors.New("trailing data")', '\t\treturn nil, err\n\t}\n\tif false {\n\t\treturn nil, errors.New("trailing data")', "TestPrepareResume", pkg="host/app")
+m("internal/host/app/runsecrets.go", '\t\treturn nil, "", err\n\t}\n\tif _, err := dec.Token(); err != io.EOF {\n\t\treturn nil, "", errors.New("trailing data")', '\t\treturn nil, "", err\n\t}\n\tif false {\n\t\treturn nil, "", errors.New("trailing data")', "TestPrepareResume", pkg="host/app")
 m("internal/host/app/app.go", '\t\t\tlive := a.startLiveSync(ep, synced)', '\t\t\tlive := a.startLiveSync(ep, nil)', "TestPrepareResume|TestResume", pkg="host/app",
   equivalent="no host test drives a proxied resume; the appliance run covers it")
-m("internal/cli/resume.go", '\tif !resumeSessionIDRE.MatchString(id) {\n\t\treturn nil, false\n\t}', '', "TestSessionRepos")
+m("internal/cli/resume.go", '\tif !resumeSessionIDRE.MatchString(id) {\n\t\treturn nil, "", false\n\t}', '', "TestSessionRepos")
 
 # ---- Claude Code through the broker: onboard, the adapter, re-staged config, history (2026-11-26)
 m("internal/gateway/broker/broker.go", '\t\t\tif carriesCredential(b, r) {', '\t\t\tif true {', "TestDecide|TestRateLimit", pkg="gateway/broker")
@@ -1617,7 +1617,7 @@ RS = "internal/cli/resume.go"
 R_RS2 = "TestResumeRecreates"
 m(RS, '\t\tif onSandboxd {\n\t\t\tb = c.recreateBlocker(sj)\n\t\t}\n', '', R_RS2)
 m(RS, '\t\tif len(config.ExtractYAMLList(p, "secrets")) > 0 {', '\t\tif false {', R_RS2)
-m(RS, '\t\tDomains: c.resumeExtras(rec, agent, tierV), KeepAlive: keepAlive, Runtime: jqRawField(rec, "runtime", "")}', '\t\tDomains: c.resumeExtras(rec, agent, tierV), KeepAlive: keepAlive}', R_RS2)
+m(RS, '\t\tDomains: c.resumeExtras(rec, agent, tierV), KeepAlive: keepAlive, Runtime: jqRawField(rec, "runtime", ""),', '\t\tDomains: c.resumeExtras(rec, agent, tierV), KeepAlive: keepAlive,', R_RS2)
 m(RS, '\taudit.LogEvent(logDir, "recreated", "Recreated from its record by \'sandbox resume\'", c.stamp())\n', '', R_RS2)
 m("internal/audit/audit.go", '\tif s.Runtime != "" {\n\t\tv, _ = v.Set("runtime", Str(s.Runtime))\n\t}\n', '', R_RS2, pkg="cli")
 JN = "internal/sandboxd/journal/journal.go"
@@ -2054,5 +2054,27 @@ m(HH, '\tif plan.Base == nil {\n\t\tplan.Base = []historysync.Entry{} // "[]", n
 m(HH, '\tif err := historysync.CheckEntries(st.Files); err != nil {\n\t\treturn st, err\n\t}', '', R_HH, pkg="host/app")
 m(HH, '\tfor _, p := range plan.DeleteHost {', '\tfor _, p := range plan.DeleteHost[:0] {', R_HH, pkg="host/app")
 m("internal/cli/runagent.go", '\t\t\tif k := c.getenv(HistoryKeyEnv); historyKeyRE.MatchString(k) && k != f.HistoryKey {', '\t\t\tif k := c.getenv(HistoryKeyEnv); k != "" && k != f.HistoryKey {', "TestSetUpAgent")
-m("internal/host/app/runsecrets.go", '\tif len(known) != len(repos) {\n\t\trepos = nil', '\tif false {\n\t\trepos = nil', "TestPrepareResume", pkg="host/app")
+m("internal/host/app/runsecrets.go", '\tif len(known) != len(repos) {\n\t\trepos, historyRepo = nil', '\tif false {\n\t\trepos, historyRepo = nil', "TestPrepareResume", pkg="host/app")
 m(HH, '\t\tif err := historysync.Rekey(root, old, key, -1); err != nil {\n\t\t\treturn fmt.Errorf("%s: %v", a.tilde(dir), err)\n\t\t}', '', R_HH, pkg="host/app")
+
+# The pre-pass stop (2026-12-09): the host shows the run's own refusal and stops before syncing.
+RSE = "internal/host/app/runsecrets.go"
+m(RSE, '\t\tif st.Status == 0 {\n\t\t\treturn p', '\t\tif false {\n\t\t\treturn p', "TestRunBindingsOutputChecked", pkg="host/app")
+m(RSE, '\t\tio.WriteString(a.env.Stderr, terminalText(st.Message))', '\t\tio.WriteString(a.env.Stderr, st.Message)', "TestRunPrepassStopShown", pkg="host/app")
+m(RSE, '\t\tpanic(exitCode(st.Status))', '\t\tpanic(exitCode(1))', "TestRunPrepassStopShown", pkg="host/app")
+m(RSE, 'out.Stop.Status > 255', 'out.Stop.Status > 256', "TestRunBindingsOutputChecked", pkg="host/app")
+m(RSE, '\tif err != nil {\n\t\ta.die("could not ask the sandbox VM', '\tif false {\n\t\ta.die("could not ask the sandbox VM', "TestRunBindingsOutputChecked", pkg="host/app")
+m("cmd/sandbox-vm/main.go", '\t\tw.Write(append(b, \'\\n\'))\n\t\treturn 0\n\t}', '\t\tw.Write(append(b, \'\\n\'))\n\t\treturn rc\n\t}', "TestWriteRunBindingsStop", pkg="../cmd/sandbox-vm")
+m("internal/cli/bindings.go", 'stdout: io.Discard, stderr: stderr, prepass: true}', 'stdout: io.Discard, stderr: io.Discard, prepass: true}', "TestRunBindings")
+
+# --history-repo (2026-12-09): history kept with one of the launch's repositories.
+m("internal/cli/run.go", '\t\tif filepath.Clean(r) == want {', '\t\tif r == s.HistoryRepo {', "TestPrepassHistoryRepo")
+m("internal/cli/run.go", '\tif s.Tier != "2" && s.Tier != "3" {\n\t\tc.die("--history-repo needs', '\tif false {\n\t\tc.die("--history-repo needs', "TestPrepassHistoryRepo")
+m("internal/cli/run.go", '\t\t\tif deviation.Fixed(deviation.HistoryRepo) && s.HistoryRepo == "" {', '\t\t\tif deviation.Fixed(deviation.HistoryRepo) {', "TestPrepassHistoryRepo")
+m("internal/cli/runagent.go", '\t\t\t\tf.LegacyKey = "" // never move the whole set\'s history into one repository\'s key', '', "TestSetUpAgentHistoryRepo")
+m("internal/cli/runagent.go", '\t\t\t\t\tcopies, narrowed = copies[i:i+1], true', '\t\t\t\t\tnarrowed = true', "TestSetUpAgentHistoryRepo")
+m("internal/cli/resume.go", '\t\tif hr != "" && r == hr {', '\t\tif hr != "" {', "TestSessionHistoryRepos")
+m(RSE, '\tif out.HistoryRepo != "" && !seen["\\x00"+out.HistoryRepo] {', '\tif false {', "TestRunBindingsOutputChecked|TestRunHistoryRepo", pkg="host/app")
+m("internal/host/app/history.go", '\t\tif historyRepo != "" && r == historyRepo {', '\t\tif historyRepo != "" {', "TestHistoryKeys", pkg="host/app")
+m("internal/host/app/history.go", '\t\t\trepos = []string{historyRepo}', '', "TestHistoryKeys|TestRunHistoryRepo", pkg="host/app")
+m("internal/audit/audit.go", '\t\tv, _ = v.Set("history_repo", Str(s.HistoryRepo))', '', "TestSessionJSONHistoryRepo")
