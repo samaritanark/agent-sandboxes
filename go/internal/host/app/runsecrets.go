@@ -31,7 +31,7 @@ import (
 )
 
 // RunBindings is the in-VM pre-pass: `sandbox __run-bindings ARGS` prints the launch's secret
-// names as {"secrets":[...]}, or nothing (with a failure status) when run would stop first.
+// names as {"secrets":[...]}, or {"stop":{"status":N,"message":"..."}} when run would stop first.
 const RunBindings = "__run-bindings"
 
 // Limits on the pre-pass.
@@ -64,7 +64,18 @@ type prepass struct {
 	InfraHosts     []string
 	// OpencodeBaseURL is set for an opencode launch: the endpoint its key goes to.
 	OpencodeBaseURL string
+	// Stop is set when run would stop before binding anything (cli.PrepassStop): nothing else is.
+	Stop *prepassStop
 }
+
+// prepassStop is cli.PrepassStop: the status run would end with and what it would print.
+type prepassStop struct {
+	Status  int    `json:"status"`
+	Message string `json:"message"`
+}
+
+// maxStopMessage bounds a stopped pre-pass's message.
+const maxStopMessage = 8<<10 + 16
 
 // infraToken is one --infra-token the VM says the launch fills: its variable and its file on the
 // host.
@@ -93,6 +104,7 @@ func parsePrepass(b []byte) (prepass, error) {
 		InfraTokens []infraToken `json:"infra_tokens"`
 		InfraHosts  []string     `json:"infra_hosts"`
 		Opencode    string       `json:"opencode_base_url"`
+		Stop        *prepassStop `json:"stop"`
 	}
 	fail := func(e error) (prepass, error) { return prepass{}, e }
 	if err := dec.Decode(&out); err != nil {
@@ -100,6 +112,15 @@ func parsePrepass(b []byte) (prepass, error) {
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return fail(errors.New("trailing data"))
+	}
+	if out.Stop != nil {
+		if out.Secrets != nil || out.Repos != nil || out.InfraTokens != nil || out.InfraHosts != nil || out.Opencode != "" {
+			return fail(errors.New("a stop with a launch"))
+		}
+		if out.Stop.Status < 0 || out.Stop.Status > 255 || len(out.Stop.Message) > maxStopMessage {
+			return fail(errors.New("a stop out of range"))
+		}
+		return prepass{Stop: out.Stop}, nil
 	}
 	if out.Secrets == nil || out.Repos == nil {
 		return fail(errors.New("a field is missing"))
@@ -339,12 +360,21 @@ func (a *app) prepareRun(ep driver.SSHEndpoint, args []string, archive []byte) (
 	}()
 	out, err := a.env.Transport.Output(a.ctx, ep, a.vmArgvEnv(extra, append([]string{RunBindings}, args...)...), maxBindingsOutput)
 	if err != nil {
-		return p
+		a.die("could not ask the sandbox VM what this launch needs (%v); nothing was pushed or synced.", err)
 	}
 	pp, err := parsePrepass(out)
 	names, repos, tokens, infraHosts := pp.Secrets, pp.Repos, pp.InfraTokens, pp.InfraHosts
 	if err != nil {
 		a.die("the sandbox VM's list of secrets and repositories for this launch is invalid (%v); nothing was pushed.", err)
+	}
+	if st := pp.Stop; st != nil {
+		if st.Status == 0 {
+			return p // run only prints its usage, which the run that follows prints
+		}
+		// the run would stop here too, but only after checking the repositories, which are not
+		// synced: say why now, before syncing anything
+		io.WriteString(a.env.Stderr, terminalText(st.Message))
+		panic(exitCode(st.Status))
 	}
 	texts, err := profileTexts(archive)
 	if err != nil {
@@ -780,4 +810,19 @@ func (a *app) overlayEnv() []string {
 		return []string{"SANDBOX_OVERLAY=" + v}
 	}
 	return nil
+}
+
+// terminalText is text from the VM made safe to print: control characters other than newline
+// and tab become '?', so the VM cannot drive the operator's terminal; it ends with a newline.
+func terminalText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || (r >= 0x20 && r != 0x7f && !(r >= 0x80 && r < 0xa0)) {
+			return r
+		}
+		return '?'
+	}, strings.ToValidUTF8(s, "?"))
+	if s != "" && !strings.HasSuffix(s, "\n") {
+		s += "\n"
+	}
+	return s
 }

@@ -3,10 +3,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -267,12 +269,28 @@ func cliEnv() cli.Env {
 // checks each against its own command line and profile files before sealing and pushing it.
 const runBindings = "__run-bindings"
 
-// printRunBindings prints the launch's pre-pass (cli.Prepass), or nothing (with run's status)
-// when run would stop first: the run that follows then says why.
+// maxPrepassMessage bounds the message of a stopped pre-pass (the host reads at most 16 KiB).
+const maxPrepassMessage = 8 << 10
+
+// printRunBindings prints the launch's pre-pass (cli.Prepass), or, when run would stop first,
+// {"stop":{...}} with run's status and its stderr (cli.PrepassStop), for the host to show.
 func printRunBindings(args []string, env cli.Env) int {
-	p, ok, rc := cli.RunPrepass(args, env)
+	return writeRunBindings(os.Stdout, args, env)
+}
+
+func writeRunBindings(w io.Writer, args []string, env cli.Env) int {
+	var errb bytes.Buffer
+	p, ok, rc := cli.RunPrepassTo(args, env, &errb)
 	if !ok {
-		return rc
+		msg := errb.String()
+		if len(msg) > maxPrepassMessage {
+			msg = strings.ToValidUTF8(msg[:maxPrepassMessage], "") + "\n[...]\n"
+		}
+		b, _ := json.Marshal(struct {
+			Stop cli.PrepassStop `json:"stop"`
+		}{cli.PrepassStop{Status: rc, Message: msg}})
+		w.Write(append(b, '\n'))
+		return 0
 	}
 	if p.Secrets == nil {
 		p.Secrets = []string{}
@@ -281,7 +299,7 @@ func printRunBindings(args []string, env cli.Env) int {
 		p.Repos = []string{}
 	}
 	b, _ := json.Marshal(p)
-	os.Stdout.Write(append(b, '\n'))
+	w.Write(append(b, '\n'))
 	return 0
 }
 

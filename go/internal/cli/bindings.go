@@ -40,9 +40,24 @@ type Prepass struct {
 	OpencodeBaseURL string `json:"opencode_base_url,omitempty"`
 }
 
+// PrepassStop is the pre-pass's answer when run would stop before binding anything: the status
+// run would end with and what it would print on stderr. The host shows the message and stops
+// before syncing anything: the run's own check of the repositories would otherwise fail first,
+// on a repository the host never synced, and hide the reason. Status 0 is run only printing its
+// usage, which the run that follows prints.
+type PrepassStop struct {
+	Status  int    `json:"status"`
+	Message string `json:"message"`
+}
+
 // RunPrepass is RunBindings with the infra tokens and their hosts.
 func RunPrepass(args []string, env Env) (p Prepass, ok bool, status int) {
-	c := &cmdCtx{env: env, stdout: io.Discard, stderr: io.Discard, prepass: true}
+	return RunPrepassTo(args, env, io.Discard)
+}
+
+// RunPrepassTo is RunPrepass writing what run would print on stderr to stderr.
+func RunPrepassTo(args []string, env Env, stderr io.Writer) (p Prepass, ok bool, status int) {
+	c := &cmdCtx{env: env, stdout: io.Discard, stderr: stderr, prepass: true}
 	c.env.Stdin, c.env.StdinTTY = nil, false
 	defer func() {
 		if r := recover(); r != nil {

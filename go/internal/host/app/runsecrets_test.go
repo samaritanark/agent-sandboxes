@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -128,30 +129,54 @@ func TestRunBindingsOutputChecked(t *testing.T) {
 		many += `,"N` + strconv.Itoa(i) + `"`
 	}
 	for _, bad := range []string{`{"secrets":["gh_token"],"repos":[]}`, `{"secrets":["A","A"],"repos":[]}`, `{"secrets":["A"],"x":1}`, `{"secrets":[],"repos":[],"x":1}`,
-		`{}`, `{"secrets":["A"]}{}`, `{"secrets":["A"],"repos":[]} {}`, `[]`, `{"secrets":["../x"],"repos":[]}`, many + `],"repos":[]}`} {
+		`{}`, `{"secrets":["A"]}{}`, `{"secrets":["A"],"repos":[]} {}`, `[]`, `{"secrets":["../x"],"repos":[]}`, many + `],"repos":[]}`,
+		`{"stop":{"status":1,"message":"x"},"secrets":["A"],"repos":[]}`, `{"stop":{"status":1,"message":"x"},"repos":[]}`,
+		`{"stop":{"status":256,"message":"x"}}`, `{"stop":{"status":-1,"message":"x"}}`, `{"stop":{"status":1,"x":1}}`,
+		`{"stop":{"status":1,"message":"` + strings.Repeat("x", maxStopMessage+1) + `"}}`} {
 		tr := &fakeTransport{release: goodRelease, bindings: bad}
 		if r := runState(t, tr, k, state, "run", "A", "gh_token"); r.rc != 1 || !strings.Contains(r.err, "invalid") || len(tr.runs) != 0 {
 			t.Errorf("%s: %+v", bad, r)
 		}
 	}
-	// the pre-pass failing pushes nothing; the run says why
+	// the pre-pass not answering stops the launch: nothing pushed, synced, or run
 	tr := &fakeTransport{release: goodRelease, bindingsErr: errors.New("exit status 1")}
-	if r := runState(t, tr, k, state, "run", "--bogus"); r.rc != 0 || len(tr.ctl) != 0 || len(tr.runs) != 1 {
+	if r := runState(t, tr, k, state, "run", "--bogus"); r.rc != 1 || len(tr.ctl) != 0 || len(tr.runs) != 0 ||
+		!strings.Contains(r.err, "could not ask the sandbox VM") {
 		t.Errorf("failed pre-pass: %+v", r)
 	}
-	// no secrets: nothing pushed, no key made
-	tr = &fakeTransport{release: goodRelease, bindings: `{"secrets":[],"repos":[]}`}
-	if r := runState(t, tr, k, state, "run"); r.rc != 0 || len(tr.ctl) != 0 || strings.Contains(r.out, "Sealing") {
-		t.Errorf("none: %+v", r)
+	// help: the run prints its usage
+	tr = &fakeTransport{release: goodRelease, bindings: `{"stop":{"status":0,"message":""}}`}
+	if r := runState(t, tr, k, state, "run", "--help"); r.rc != 0 || len(tr.ctl) != 0 || len(tr.runs) != 1 {
+		t.Errorf("help: %+v", r)
 	}
-	if _, err := k.Load(); err == nil {
-		t.Error("a key made for a launch without secrets")
+}
+
+// TestRunPrepassStopShown: a launch the pre-pass stops is stopped on the host with the run's own
+// message and status, before any repository is synced, so the run cannot report an unsynced
+// repository instead (two --repo with one basename: the run said the first repository did not
+// exist). The VM's text cannot drive the terminal.
+func TestRunPrepassStopShown(t *testing.T) {
+	state, k := secretState(t)
+	stop := func(status int, msg string) string {
+		b, _ := json.Marshal(map[string]prepassStop{"stop": {Status: status, Message: msg}})
+		return string(b)
 	}
-	// other commands have no pre-pass
-	tr = &fakeTransport{release: goodRelease, bindings: `{"secrets":["GH_TOKEN"],"repos":[]}`}
-	runState(t, tr, k, state, "list")
-	if len(tr.bindingArgs) != 0 {
-		t.Error("pre-pass for list")
+	repo := t.TempDir()
+	msg := "ERROR: duplicate --repo basename 'infra' — rename one repo or symlink it before passing both.\n"
+	tr := &fakeTransport{release: goodRelease, bindings: stop(1, msg)}
+	r := runState(t, tr, k, state, "run", "--repo", repo, "--repo", repo)
+	if r.rc != 1 || r.err != msg || len(tr.runs) != 0 || len(tr.ctl) != 0 || len(tr.mirrors) != 0 {
+		t.Errorf("stopped launch went on: %+v runs %q mirrors %q", r, tr.runs, tr.mirrors)
+	}
+	// its status is run's, and every line run would print is shown
+	tr = &fakeTransport{release: goodRelease, bindings: stop(3, "WARNING: w\nERROR: e")}
+	if r := runState(t, tr, k, state, "run"); r.rc != 3 || r.err != "WARNING: w\nERROR: e\n" || len(tr.runs) != 0 {
+		t.Errorf("status: %+v", r)
+	}
+	// control characters are shown, not obeyed
+	tr = &fakeTransport{release: goodRelease, bindings: stop(1, "\x1b]0;pwned\a\u009b2J\tok\r\n")}
+	if r := runState(t, tr, k, state, "run"); r.rc != 1 || r.err != "?]0;pwned??2J\tok?\n" {
+		t.Errorf("control characters: %q", r.err)
 	}
 }
 

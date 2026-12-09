@@ -52,6 +52,18 @@ func TestRunBindings(t *testing.T) {
 	if _, _, ok, rc := RunBindings([]string{"--help"}, e); ok || rc != 0 {
 		t.Errorf("help: %v %d", ok, rc)
 	}
+	// what run would print when it stops, for the host to show
+	var errb bytes.Buffer
+	if _, ok, rc := RunPrepassTo([]string{"--bogus"}, e, &errb); ok || rc != 1 || !strings.Contains(errb.String(), "ERROR: Unknown option: --bogus") {
+		t.Errorf("a refused launch's message: %v %d %q", ok, rc, errb.String())
+	}
+	// two repositories with one basename: run stops on the duplicate (the pre-pass does not check
+	// that the repositories exist, which the host has not synced yet)
+	errb.Reset()
+	if _, ok, rc := RunPrepassTo([]string{"--repo", "/a/infra", "--repo", "/b/infra"}, e, &errb); ok || rc != 1 ||
+		!strings.Contains(errb.String(), "duplicate --repo basename 'infra'") {
+		t.Errorf("duplicate basename: %v %d %q", ok, rc, errb.String())
+	}
 	// the repositories, as run sees them, before they exist in the VM
 	if _, repos, ok, rc := RunBindings([]string{"--repo", "/not/synced/yet"}, e); !ok || strings.Join(repos, " ") != "/not/synced/yet" {
 		t.Errorf("unsynced repo: %q %v %d", repos, ok, rc)
