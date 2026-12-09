@@ -89,7 +89,10 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # GitHub counts the wait for a hosted runner against this limit, and macOS runners can take
+    # longer than 15 minutes to arrive (2026-12-09: three macOS jobs cancelled with no runner ever
+    # assigned). The job itself takes about 3 minutes, so 45 still stops a hung test.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
