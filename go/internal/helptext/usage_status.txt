@@ -1,5 +1,9 @@
-Usage: sandbox status
+Usage: sandbox status [SESSION_ID]
 
-Show the sandbox VM's state, its network daemon, its image version, and the
-host-reach control (the same as 'sandbox vm status'). 'sandbox doctor' runs
-the fuller checks.
+Without a session ID, show the sandbox VM's state, its network daemon, its
+image version, and the host-reach control (the same as 'sandbox vm status').
+'sandbox doctor' runs the fuller checks.
+
+With a session ID, describe that session: its name, agent and tier, state,
+start time, repositories (marking the --history-repo one), the size of its
+egress allowlist, and the domains 'sandbox allow' added to it.

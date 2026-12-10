@@ -54,7 +54,10 @@ sandbox migrate [--remove-v2] [--yes]
 sandbox vm start | stop | status | shell
   shell opens a root shell in the VM for debugging; it is recorded on the host
   in ~/.sandbox/logs/vm-shell.log.
-sandbox status              same as: sandbox vm status
+sandbox status [SESSION_ID]  without an ID, same as: sandbox vm status; with
+                            one, that session's state, repositories (marking
+                            its --history-repo), allowlist size, and the
+                            domains `sandbox allow` added
 sandbox doctor              checks the driver, netd, the VM's reachability and
                             version, /dev/kvm in the VM, and that the VM cannot
                             reach this machine
@@ -176,6 +179,10 @@ this page says otherwise.
 - `run --homedir` (and `SANDBOX_AGENT_HOME_OVERRIDE`) is deprecated: it is still
   accepted but has no effect, since there is no agent home to point at, and a
   launch warns when either is given. It will be removed in a future release.
+- `list` names a session over several repositories after its `--history-repo`,
+  or else its first repository, with the count of the others
+  (`rbac+34/claude`) instead of `multi/claude`; a `--name` is shown as given.
+  `status <SESSION_ID>` describes one session.
 
 ### Not available yet
 

@@ -404,12 +404,7 @@ func SessionHistoryRepos(id string, env Env) (repos []string, historyRepo string
 	if !ok {
 		return nil, "", false
 	}
-	for _, r := range jqLines(rec.Get("repos")) {
-		if r != "" {
-			repos = append(repos, r)
-		}
-	}
-	return repos, recordHistoryRepo(rec, repos), true
+	return recordRepos(rec)
 }
 
 // recordHistoryRepo is a session record's history_repo when it is one of the session's repos;

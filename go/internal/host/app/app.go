@@ -162,6 +162,9 @@ func Run(ctx context.Context, args []string, env Env) (rc int) {
 		case "link":
 			return a.link(args[1:])
 		case "status":
+			if len(args) > 1 { // status <SESSION_ID> describes a session, from its record in the VM
+				return a.proxy(args)
+			}
 			return a.vm([]string{"status"})
 		}
 		if f, ok := env.HostCommands[args[0]]; ok {

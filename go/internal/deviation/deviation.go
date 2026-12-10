@@ -253,6 +253,12 @@ const (
 	// both were accepted and silently ignored. They now warn that they have no effect and are
 	// deprecated (owner decision 2026-12-10: remove them in a later release).
 	HomedirDeprecated ID = "homedir-deprecated"
+	// SessionLabels: a session over more than one repository was named "multi/<agent>", so two
+	// such sessions looked the same in `sandbox list`, and `sandbox status <ID>` ignored the ID.
+	// list now names such a session after its history repository (--history-repo), or else its
+	// first, with the count of the others ("rbac+34/claude"); a name given with --name is kept.
+	// `sandbox status <ID>` describes that session: its state, repositories, and the domains `sandbox allow` added.
+	SessionLabels ID = "session-labels"
 )
 
 var (

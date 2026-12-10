@@ -100,7 +100,7 @@ func cmdList(c *cmdCtx, args []string) {
 			continue
 		}
 		agent, tier := jqAlt(sj, "agent", "?"), jqAlt(sj, "tier", "?")
-		name, start, end := jqAlt(sj, "name", ""), jqAlt(sj, "start_time", "?"), jqAlt(sj, "end_time", "running")
+		name, start, end := sessionLabel(sj, jqAlt(sj, "name", "")), jqAlt(sj, "start_time", "?"), jqAlt(sj, "end_time", "running")
 		fmt.Fprintf(c.stdout, "  %s  %s  tier%s  %s  %s → %s\n", padRight(sid, 36), padRight(agent, 10), padRight(tier, 2),
 			padRight(name, 24), start, end)
 	}
@@ -289,7 +289,7 @@ func (c *cmdCtx) activeSessions() {
 			phase = "Unknown"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", l.ID, none(jqAlt(sj, "agent", "")), none(jqAlt(sj, "tier", "")),
-			none(jqAlt(sj, "name", "")), phase, none(jqAlt(sj, "start_time", "")))
+			none(sessionLabel(sj, jqAlt(sj, "name", ""))), phase, none(jqAlt(sj, "start_time", "")))
 	}
 	tw.Flush()
 }

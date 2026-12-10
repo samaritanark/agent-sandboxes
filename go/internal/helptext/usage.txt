@@ -33,7 +33,7 @@ THE SANDBOX VM:
   upgrade      Replace the VM's system image, keeping its state (--rollback)
   migrate      Carry a v2 install over to v3
   vm           Start, stop, inspect, or open a shell in the VM
-  status       Show the VM's state and image version (same as 'vm status')
+  status       Show the VM's state, or with a session ID, that session's repos
   doctor       Check the VM, its isolation runtimes, and host-reach control
   rebuild      Rebuild the agent container image(s) in the VM
   setup-proxy-cert    Extract a corporate TLS-intercept proxy's root CA

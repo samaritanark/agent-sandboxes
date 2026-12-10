@@ -3,3 +3,8 @@ Usage: sandbox list
 List the sessions running in the sandbox VM, then the recent session records
 in ~/.sandbox/logs with their start and end times ("running" while a session
 has no end).
+
+A session over several repositories is named after its --history-repo, or
+else its first repository, with the count of the others: "rbac+34/claude".
+A name given with 'run --name' is shown as given. 'sandbox status
+<SESSION_ID>' lists a session's repositories.

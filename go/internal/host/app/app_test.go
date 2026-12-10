@@ -218,6 +218,11 @@ func TestProxy(t *testing.T) {
 	if len(tr.runs) != 2 || !reflect.DeepEqual(tr.runs[1], []string{"sandbox", "bogus"}) {
 		t.Fatalf("runs %q", tr.runs)
 	}
+	// status with a session ID describes the session, from its record in the VM
+	run(t, d, tr, "", "status", "ses-20261210-141242-4234")
+	if len(tr.runs) != 3 || !reflect.DeepEqual(tr.runs[2], []string{"sandbox", "status", "ses-20261210-141242-4234"}) {
+		t.Fatalf("runs %q", tr.runs)
+	}
 }
 
 // TestHelpWithoutVM: help is the host's to print, from v3's texts: with no VM at all, and without
