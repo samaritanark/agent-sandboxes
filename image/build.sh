@@ -108,6 +108,23 @@ done
 clh="${tree}/opt/kata/share/defaults/kata-containers/configuration-clh.toml"
 sed -i 's/^disable_guest_seccomp = true$/disable_guest_seccomp = false/' "${clh}"
 grep -qx 'disable_guest_seccomp = false' "${clh}" || { echo "cannot enable guest seccomp in ${clh}" >&2; exit 1; }
+# Development images turn on the Kata shim's pprof endpoints, so that a shim that stops serving can
+# be dumped without killing it (S8, the wedged shim of 2026-11-29):
+#   curl --unix-socket /run/vc/sbs/<container>/shim-monitor.sock \
+#     'http://shim/debug/pprof/goroutine?debug=2'
+# Only the [runtime] section's key; the shim's debug logging stays off (it floods the journal and
+# changes the timing being chased). Release images keep the shipped setting.
+if [[ "${version}" == *-dev* ]]; then
+  awk '
+    /^\[/ { sect = $0 }
+    sect == "[runtime]" && /^[[:space:]]*#?[[:space:]]*enable_pprof[[:space:]]*=/ { if (!done) print "enable_pprof = true"; done = 1; next }
+    { print }
+    END { if (!done) exit 1 }
+  ' "${clh}" > "${clh}.new" || { echo "no enable_pprof key in ${clh}'s [runtime] section" >&2; exit 1; }
+  mv "${clh}.new" "${clh}"
+  awk '/^\[/ { sect = $0 } sect == "[runtime]" && $0 == "enable_pprof = true" { ok = 1 } END { exit !ok }' "${clh}" ||
+    { echo "cannot enable the shim's pprof in ${clh}" >&2; exit 1; }
+fi
 # The patched virtiofsd's caching (below) applies to the auto policy, which this configuration names.
 grep -qx 'virtio_fs_cache = "auto"' "${clh}" || { echo "${clh} no longer sets virtio_fs_cache = \"auto\"" >&2; exit 1; }
 # virtiofsd, built from the pinned source with patches/virtiofsd-auto-keep-cache.patch instead of

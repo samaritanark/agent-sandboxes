@@ -7,16 +7,48 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/agents"
 	"github.com/samaritanark/agent-sandboxes/go/internal/audit"
 	"github.com/samaritanark/agent-sandboxes/go/internal/bashcompat"
 	"github.com/samaritanark/agent-sandboxes/go/internal/catalogue"
+	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
 	"github.com/samaritanark/agent-sandboxes/go/internal/sessionspec"
 )
+
+// The ways an attach can end other than by the agent's command (sandboxd's ErrSessionEnded and
+// ErrRuntimeUnresponsive, which the VM's Sessions return as these).
+var (
+	// ErrSessionEnded: the session was stopped from elsewhere while attached; it is gone.
+	ErrSessionEnded = errors.New("the session was stopped while attached")
+	// ErrRuntimeUnresponsive: the session's runtime stopped serving it, so its input was no
+	// longer read; sandboxd detached the terminal and left the session for a stop.
+	ErrRuntimeUnresponsive = errors.New("the session's runtime stopped responding")
+)
+
+// attached reports how an attach ended, and whether the session is already gone (stopped from
+// elsewhere), so there is nothing for run to tear down.
+func (c *cmdCtx) attached(id string, err error) (gone bool) {
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrSessionEnded):
+		c.out("")
+		c.out("==> Session %s was stopped while attached.", id)
+		return true
+	case errors.Is(err, ErrRuntimeUnresponsive):
+		c.warn("The session's runtime stopped responding: what you typed was no longer reaching the agent, so the terminal was detached.")
+	default:
+		c.warn("%v", err)
+	}
+	return false
+}
 
 // Sessions is sandboxd as run uses it.
 type Sessions interface {
@@ -146,8 +178,8 @@ func (c *cmdCtx) launch(s LaunchSpec, rec SessionRecord) {
 	if mcp != "" {
 		cmd = append(cmd, agents.MCPLaunchArgs(s.Agent)...)
 	}
-	if _, err := l.Sessions.Attach(rec.ID, cmd); err != nil {
-		c.warn("%v", err)
+	if _, err := l.Sessions.Attach(rec.ID, cmd); c.attached(rec.ID, err) {
+		return
 	}
 	c.out("")
 	if s.KeepAlive {
@@ -228,6 +260,7 @@ func (c *cmdCtx) startSession(s LaunchSpec, rec SessionRecord) (mcp string, star
 		c.out("%s", b)
 		c.out("")
 		c.out("Dry run complete. No resources applied.")
+		c.endPending("dry run")
 		return mcp, false
 	}
 	if agentFiles != nil {
@@ -263,6 +296,7 @@ func (c *cmdCtx) startSession(s LaunchSpec, rec SessionRecord) (mcp string, star
 		}
 		c.die("Session %s failed to start: %v", rec.ID, err)
 	}
+	c.startedLaunch()
 	return mcp, true
 }
 
@@ -347,4 +381,81 @@ func (c *cmdCtx) confirmWarnings(rec SessionRecord) {
 	c.errOut("")
 	c.errOut("Session %s not started.", rec.ID)
 	panic(exit(1))
+}
+
+// pendingLaunch marks a launch whose record (logDir) is written but whose session has not
+// started: until startedLaunch, a die or a terminating signal records its end
+// (deviation.AbandonedLaunchEnds), so `sandbox list` does not show it running forever.
+func (c *cmdCtx) pendingLaunch(logDir string) {
+	if !deviation.Fixed(deviation.AbandonedLaunchEnds) || c.prepass {
+		return
+	}
+	c.pending = logDir
+	if c.env.Interrupts == nil {
+		return
+	}
+	ch := make(chan os.Signal, 1)
+	stop := c.env.Interrupts(ch)
+	done := make(chan struct{})
+	c.stopSignals = func() { stop(); close(done) }
+	go func() {
+		select {
+		case sig := <-ch:
+			// c belongs to the main goroutine: only the record is written from here
+			c.recordNotStarted(logDir, "interrupted by "+sigName(sig)+" before the session started")
+			fmt.Fprintf(c.stderr, "\nSession %s not started.\n", filepath.Base(logDir))
+			exitf := c.env.Exit
+			if exitf == nil {
+				exitf = os.Exit
+			}
+			code := 130
+			if s, ok := sig.(syscall.Signal); ok {
+				code = 128 + int(s)
+			}
+			exitf(code)
+		case <-done:
+		}
+	}()
+}
+
+// startedLaunch is called once sandboxd has the session (or the launch has recorded its own end):
+// it is no longer pending.
+func (c *cmdCtx) startedLaunch() {
+	c.pending = ""
+	if c.stopSignals != nil {
+		c.stopSignals()
+		c.stopSignals = nil
+	}
+}
+
+// endPending records a pending launch's end (not-started, with why), unless its record already
+// has one (declined, start-failed), and stops watching for signals.
+func (c *cmdCtx) endPending(why string) {
+	logDir := c.pending
+	c.startedLaunch()
+	c.recordNotStarted(logDir, why)
+}
+
+// recordNotStarted closes logDir's record as not-started, unless it has an end already.
+func (c *cmdCtx) recordNotStarted(logDir, why string) {
+	if logDir == "" || !isDir(logDir) {
+		return
+	}
+	if jqAlt(logDir+"/session.json", "end_time", "") != "" {
+		return
+	}
+	audit.UpdateEndTime(logDir, c.stamp())
+	audit.RecordEndReason(logDir, "not-started", why)
+}
+
+func sigName(s os.Signal) string {
+	switch s {
+	case syscall.SIGINT:
+		return "SIGINT"
+	case syscall.SIGTERM:
+		return "SIGTERM"
+	case syscall.SIGHUP:
+		return "SIGHUP"
+	}
+	return s.String()
 }

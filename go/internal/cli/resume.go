@@ -118,6 +118,9 @@ func cmdResume(c *cmdCtx, args []string) {
 		case a == "--i-accept-vetting-drift":
 			acceptDrift = true
 		case a == "--help" || a == "-h":
+			if deviation.Fixed(deviation.V3Help) {
+				c.usage("usage_resume")
+			}
 			for _, l := range []string{
 				"Usage: sandbox resume <SESSION_ID> [--keep-alive]",
 				"                      [--i-accept-unmasked-secrets] [--i-accept-unvetted-repo]",
@@ -226,8 +229,8 @@ func (c *cmdCtx) resumeHooks() {
 		return errors.New("recreating a stopped session is not yet available in v3")
 	}
 	c.env.Attach = func(r AttachRequest) {
-		if _, err := s.Attach(r.SessionID, r.Command); err != nil {
-			c.warn("%v", err)
+		if _, err := s.Attach(r.SessionID, r.Command); c.attached(r.SessionID, err) {
+			return
 		}
 		c.out("")
 		if r.KeepAlive {

@@ -1,0 +1,154 @@
+sandbox run — Launch a sandboxed agent session
+
+USAGE:
+  sandbox run [OPTIONS]
+
+OPTIONS:
+  --agent <claude|codex|opencode|copilot|grok>   Agent to run (default: claude)
+  --tier <1|2|3>                    Isolation tier (default: 1)
+  --profile <NAME>                  Named profile or numeric tier alias.
+                                    '1', '2', '3' aliases --tier <N>.
+                                    Other names resolve a YAML in
+                                    ~/.sandbox/profiles/<name>.yaml or the
+                                    overlay's profiles/<name>.yaml and
+                                    contribute: required tier, optional
+                                    default --repo, and extra_allowed_domains
+                                    (subject to the blocked-destinations
+                                    check). Mutually consistent with --tier.
+  --repo <PATH>                     Workspace path (required for tier 2/3;
+                                    repeatable — pass multiple times to mount
+                                    several repos under /workspace/<basename>)
+  --allow-domain <DOMAIN>           Extra allowed egress domain (repeatable)
+  --base-url <URL>                  OpenAI-compatible endpoint URL for the
+                                    opencode agent. Overrides OPENCODE_BASE_URL
+                                    in the host env. Required for opencode
+                                    (via this flag or the env var).
+  --runtime <kata|gvisor>           Isolation runtime (default: runtime: in
+                                    ~/.sandbox/config.yaml, else kata). kata
+                                    runs the agent in a microVM with its own
+                                    kernel; gvisor runs it under gVisor's
+                                    user-space kernel, which starts and runs
+                                    much faster where the sandbox VM is itself
+                                    virtualized (macOS) but separates sessions
+                                    by software, not hardware. Dependencies run
+                                    under the same runtime.
+  --history-repo <path>             Tier 2/3: keep the agent's history with this
+                                    repository (one of the --repo paths) instead
+                                    of with the whole set, so repositories added
+                                    or dropped for context keep the same history
+                                    (also history_repo: in a profile).
+  --infra-token <[NAME=]PATH>       Path to an infra token file (tier 3, repeatable).
+                                    A bare PATH is INFRA_TOKEN; NAME=PATH is
+                                    INFRA_TOKEN_<NAME>. The agent gets a
+                                    placeholder: the session's gateway puts the
+                                    token into requests to the --infra-endpoint
+                                    hosts, and withholds it without one.
+  --infra-kubeconfig <PATH>         Path to a kubeconfig file (tier 3, repeatable).
+                                    Read on your machine and minified to one
+                                    context each (contexts kept; switch with
+                                    'kubectl config use-context'). The agent gets
+                                    a kubeconfig with placeholder credentials
+                                    (KUBECONFIG is set); the gateway holds the
+                                    real ones and refuses Secrets, token and
+                                    certificate requests, and workloads that
+                                    reach the node.
+  --infra-kube-context <NAME>       Context to extract (only with a single
+                                    --infra-kubeconfig; default: current-context)
+  --allow-exec-plugin               Don't ask before running a kubeconfig's exec
+                                    credential plugin on your machine at launch.
+                                    Only cluster-scoped plugins run (aws eks
+                                    get-token, aws-iam-authenticator, tsh,
+                                    kubelogin, kubectl oidc-login); the credential
+                                    is brokered like a static one and renewed
+                                    while you are attached.
+  --infra-endpoint <URL>            Extra infra endpoint URL (tier 3, repeatable)
+  --dry-run                         Print the session spec without starting it
+  --homedir <DIR>                   Accepted for v2 compatibility; no effect in
+                                    v3 (agent logins and history live in the
+                                    sandbox VM; see 'sandbox onboard')
+  --name <NAME>                     Human-readable session name
+  --keep-alive                      Leave the session running after you detach
+                                    (default: it is stopped when you leave, to
+                                    free the VM's memory). Reattach with
+                                    'sandbox resume <ID>'. Tier 2/3 history is
+                                    kept either way, for the agent's /resume.
+  --i-accept-unmasked-secrets       Launch even if betterleaks finds a secret
+                                    in a workspace file the mask won't hide.
+                                    The findings are printed; the agent WILL
+                                    be able to read them. Without this flag
+                                    such a finding aborts the launch.
+  --i-accept-unvetted-repo          Launch even when 'vetting: required' and a
+                                    --repo has no verified attestation reachable
+                                    from HEAD (or its drift exceeds the cap).
+                                    Accepts everything about the repo, so its
+                                    working-copy .betterleaksignore exceptions are
+                                    honored too (like accepting drift on a vetted
+                                    repo). The repo(s) are printed and the
+                                    acceptance is recorded in the audit log. An
+                                    overlay can disable this override entirely
+                                    (vetting_forbid_unvetted_override).
+  --i-accept-vetting-drift          Non-interactively accept an attestation that
+                                    is behind HEAD (within any cap) or past its
+                                    recency window (vetting_max_age_days:) when
+                                    there is no terminal to prompt on, e.g. in CI.
+                                    Does not accept a wholly unvetted repo or
+                                    over-cap commit drift — use
+                                    --i-accept-unvetted-repo for those.
+  --help                            Show this help
+
+TIERS:
+  1  Ephemeral workspace, agent domains only
+  2  Host repo mounted, agent + project domains (github, pypi, npm, terraform)
+  3  Tier 2 + infra tooling image + dynamic endpoints
+     Requires at least one of --infra-token or --infra-kubeconfig.
+
+PERSISTENT EXTRAS:
+  Operator-side sources contribute additional allowed egress domains on every
+  run, so you don't need --allow-domain for hosts your team always needs:
+    ~/.sandbox/config.yaml         extra_allowed_domains: list (YAML)
+    $SANDBOX_EXTRA_ALLOWED_DOMAINS comma-separated env var
+    overlay profiles              extra_allowed_domains: (reviewed at link time)
+  All are subject to the blocked-destinations check.
+
+  A <repo>/.sandbox/config.yaml may also list extra_allowed_domains, but a repo
+  config is NOT honored by default: its tree is writable by the in-sandbox agent,
+  so a repo cannot widen its own egress (the launch prints what it requested).
+  Set honor_repo_allowed_domains: true in your team overlay to honor each repo's
+  list — and even then only its VETTED committed entries (the domains in the
+  repo's signed HEAD, while an attestation verifies), so an agent editing the
+  working-tree config still cannot self-grant a host without a human re-vetting.
+
+SECRET GATE (tier 2/3):
+  Before launch, each --repo is scanned with betterleaks. A secret in a
+  file the mask would NOT hide aborts the launch with the offending path(s)
+  and a 'sandbox mask add' command to mask them. betterleaks is required;
+  its absence fails the launch closed. Override with
+  --i-accept-unmasked-secrets. See 'sandbox mask --help'.
+
+VETTING GATE (tier 2/3):
+  Each --repo is checked for a signed attestation that a trusted reviewer
+  cleared it for agent use. The attestation tag need not sit at HEAD: a verified
+  tag that is an ANCESTOR of HEAD counts, and the gate reports how many commits
+  behind HEAD it is (the intervening commits are trusted because they reached the
+  branch through code review). Posture is operator-controlled via 'vetting:' in
+  ~/.sandbox/config.yaml (an overlay may ratchet it up):
+    off       no gate.
+    advisory  print status (and any drift) and proceed (default).
+    required  refuse launch unless every --repo carries a verified, reachable
+              attestation. Drift behind HEAD is auto-accepted within
+              vetting_max_commits_behind: (an overlay/config cap; 0 = must be at
+              HEAD), else accepted interactively or with --i-accept-vetting-drift.
+              vetting_max_age_days: expires an attestation after N days (re-vet or
+              accept it the same way). Override anything with
+              --i-accept-unvetted-repo.
+  Attest a repo with 'sandbox vet --repo <PATH>'. See 'sandbox vet --help'.
+
+OVERLAYS:
+  Teams can ship a directory of profiles, GOVERNANCE.md, an additive
+  blocked-destinations.yaml, and extra-ca-certs/ in an overlay. Point at
+  it via $SANDBOX_OVERLAY or 'overlay: <path>' in ~/.sandbox/config.yaml.
+  Overlays only ADD restrictions — nothing in an overlay can weaken the
+  org-level blocked-destinations list or the tier model.
+
+See PRINCIPLES.md for design intent (threat model, tier model, credential
+isolation, never-permitted list).

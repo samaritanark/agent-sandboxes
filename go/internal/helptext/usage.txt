@@ -1,0 +1,57 @@
+sandbox @VERSION@ — AI agent sandboxed execution environment
+
+USAGE:
+  sandbox <COMMAND> [OPTIONS]
+
+SESSIONS:
+  run          Launch a sandboxed agent session
+  resume       Reconnect to a session (recreating it if it was stopped)
+  allow        Add domains to a running session's egress allowlist (no restart)
+  list         List running and recent sessions
+  logs         Show the audit log for a session
+  flows        Show a session's outbound connections (the gateway's log)
+  stop         Stop a session and tear it down
+  cleanup      Remove old session logs
+
+WORKSPACES AND POLICY:
+  check        Pre-flight workspace check
+  sync         Review workspace changes the sync gate withheld (review), or
+               sync one repository now (once)
+  mask         Manage per-repo file masking (add/list masked_paths)
+  exceptions   Record reviewed false positives for the secret gate (add/list/migrate)
+  vet          Attest a repo as cleared for agent use (signed tag; see run gate)
+  profile      Create and manage launch profiles (save/list/show/delete)
+  link         Link a git-backed team overlay and keep it pinned (status/sync/unlink)
+
+CREDENTIALS:
+  onboard      Sign an agent in and seal its login for the sandbox VM
+  secret       Manage host-side secrets and how sessions may use them
+
+THE SANDBOX VM:
+  install      Create and start the sandbox VM (alias: setup)
+  uninstall    Delete the sandbox VM, and optionally its state
+  upgrade      Replace the VM's system image, keeping its state (--rollback)
+  migrate      Carry a v2 install over to v3
+  vm           Start, stop, inspect, or open a shell in the VM
+  status       Show the VM's state and image version (same as 'vm status')
+  doctor       Check the VM, its isolation runtimes, and host-reach control
+  rebuild      Rebuild the agent container image(s) in the VM
+  setup-proxy-cert    Extract a corporate TLS-intercept proxy's root CA
+                      from the host trust store for the image build
+  version      Print version
+
+Run 'sandbox <COMMAND> --help' for command-specific help.
+
+EXAMPLES:
+  sandbox run --agent claude --tier 1
+  sandbox run --agent claude --tier 2 --repo ~/repos/my-project
+  sandbox run --agent claude --tier 3 --repo ~/repos/infra --repo ~/repos/docs \
+      --history-repo ~/repos/infra
+  sandbox run --agent claude --tier 3 --repo ~/repos/infra \
+      --infra-kubeconfig ~/.kube/config --infra-kube-context dev
+  sandbox run --agent claude --tier 2 --repo ~/repos/my-project --runtime gvisor
+  sandbox profile save --tier 2 --agent codex --repo ~/git/public/myapp --name myapp-codex
+  sandbox run --profile myapp-codex
+  sandbox list
+  sandbox logs ses-20260401-143022-a7b3
+  sandbox cleanup --older-than 30

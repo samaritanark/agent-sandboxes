@@ -122,7 +122,12 @@ func (g *hostGit) writeObject(p string, data []byte) error {
 // scan fingerprints the git directory as the VM sees it (objects by name only). Other worktrees'
 // administrative files (worktrees/) are left out: they describe host paths and are not this
 // copy's business.
-func (g *hostGit) scan() map[string]string {
+//
+// Fingerprints come from cache when a file's stat data is unchanged, as the work tree's do
+// (hostScan): without it every pass re-read and hashed the whole of .git outside objects/ (the
+// index, logs, a submodule's objects under modules/), which for a session of 48 repositories
+// kept the host at about a core while the agent was idle (S8, 2026-11-29).
+func (g *hostGit) scan(cache *syncproto.FPCache) map[string]string {
 	out := map[string]string{}
 	walk := func(r *os.Root, keep func(rel string) bool) {
 		fs.WalkDir(r.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
@@ -143,8 +148,17 @@ func (g *hostGit) scan() map[string]string {
 				out[p] = syncproto.ObjectFP
 				return nil
 			}
+			st, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			if f, ok := cache.Get(p, st); ok {
+				out[p] = f
+				return nil
+			}
 			if f, _, err := hostFP(r, rel); err == nil {
 				out[p] = f
+				cache.Put(p, st, f)
 			}
 			return nil
 		})

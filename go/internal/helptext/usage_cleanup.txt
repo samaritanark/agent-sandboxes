@@ -1,0 +1,5 @@
+Usage: sandbox cleanup [--older-than <DAYS>]
+
+Remove session records (~/.sandbox/logs/ses-*) older than DAYS (default 90).
+A team overlay's minimum retention for a tier (log_retention_min_days_tier<N>)
+keeps records younger than it, whatever DAYS says.

@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/brokerseal"
@@ -252,18 +254,22 @@ func cliEnv() cli.Env {
 		StdoutTTY:               tty.Is(os.Stdout),
 		StdinTTY:                tty.Is(os.Stdin),
 		Getenv:                  os.Getenv,
-		User:                    currentUser(),
-		MaxDeps:                 os.Getenv("SANDBOX_MAX_DEPS_PER_SESSION"),
-		StderrTTY:               tty.Is(os.Stderr),
-		NoColor:                 noColor && os.Getenv("NO_COLOR") != "",
-		Now:                     func() int64 { return time.Now().Unix() },
-		SecretsDir:              or(os.Getenv("SANDBOX_SECRETS_DIR"), cfg.Home+"/.sandbox/secrets"),
-		AgentHomeOverride:       os.Getenv("SANDBOX_AGENT_HOME_OVERRIDE"),
-		OpencodeAPIKey:          os.Getenv("OPENCODE_API_KEY"),
-		OpencodeBaseURL:         os.Getenv("OPENCODE_BASE_URL"),
-		NoLinkCheck:             os.Getenv("SANDBOX_NO_LINK_CHECK") != "",
-		IsMacOS:                 runtime.GOOS == "darwin",
-		LinkOverlaysDir:         os.Getenv("LINK_OVERLAYS_DIR"),
+		Interrupts: func(ch chan<- os.Signal) func() {
+			signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+			return func() { signal.Stop(ch) }
+		},
+		User:              currentUser(),
+		MaxDeps:           os.Getenv("SANDBOX_MAX_DEPS_PER_SESSION"),
+		StderrTTY:         tty.Is(os.Stderr),
+		NoColor:           noColor && os.Getenv("NO_COLOR") != "",
+		Now:               func() int64 { return time.Now().Unix() },
+		SecretsDir:        or(os.Getenv("SANDBOX_SECRETS_DIR"), cfg.Home+"/.sandbox/secrets"),
+		AgentHomeOverride: os.Getenv("SANDBOX_AGENT_HOME_OVERRIDE"),
+		OpencodeAPIKey:    os.Getenv("OPENCODE_API_KEY"),
+		OpencodeBaseURL:   os.Getenv("OPENCODE_BASE_URL"),
+		NoLinkCheck:       os.Getenv("SANDBOX_NO_LINK_CHECK") != "",
+		IsMacOS:           runtime.GOOS == "darwin",
+		LinkOverlaysDir:   os.Getenv("LINK_OVERLAYS_DIR"),
 	}
 }
 

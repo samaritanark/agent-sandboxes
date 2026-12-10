@@ -316,6 +316,12 @@ func AttachCall(ctx context.Context, socket string, req Request, stdio [3]*os.Fi
 		return 0, err
 	}
 	if !r.OK {
+		switch r.Error {
+		case sessionEndedMsg:
+			return 0, ErrSessionEnded
+		case unresponsiveMsg:
+			return 0, ErrRuntimeUnresponsive
+		}
 		return 0, errors.New(r.Error)
 	}
 	if r.Exit == nil {

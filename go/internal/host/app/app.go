@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/samaritanark/agent-sandboxes/go/internal/helptext"
 	"io"
 	"net/netip"
 	"os"
@@ -116,6 +117,18 @@ func Run(ctx context.Context, args []string, env Env) (rc int) {
 		}
 	}()
 	a := &app{env: env, ctx: ctx}
+	// help is printed here, from v3's texts: it needs no VM, and a proxied `run --help` would
+	// sync the linked overlay and push state first
+	if len(args) == 0 || removed[args[0]] == "" && !notYet[args[0]] {
+		v := env.HostVersion
+		if v == "" {
+			v = "dev"
+		}
+		if text, ok := helptext.Command(args, v); ok {
+			fmt.Fprint(a.env.Stdout, text)
+			return 0
+		}
+	}
 	if len(args) > 0 {
 		if why, ok := removed[args[0]]; ok {
 			a.die("'sandbox %s' was removed in v3: %s.", args[0], why)

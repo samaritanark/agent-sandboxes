@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/samaritanark/agent-sandboxes/go/internal/checks"
 	"github.com/samaritanark/agent-sandboxes/go/internal/config"
 	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
+	"github.com/samaritanark/agent-sandboxes/go/internal/helptext"
 )
 
 //go:embed usage/*.txt
@@ -97,6 +99,12 @@ type Env struct {
 	StdoutTTY bool        // stdout is a terminal (colors)
 	StderrTTY bool        // stderr is a terminal (colors)
 	NoColor   bool        // NO_COLOR is set
+	// Interrupts, while a launch is recorded but not yet started, delivers the signals that end
+	// the process (SIGINT, SIGTERM, SIGHUP) to ch instead, until the returned function is called:
+	// run then records the launch as ended before exiting (deviation.AbandonedLaunchEnds). nil
+	// leaves signals alone. Exit ends the process from there (os.Exit when nil).
+	Interrupts func(ch chan<- os.Signal) (stop func())
+	Exit       func(code int)
 }
 
 func (e Env) version() string {
@@ -113,6 +121,11 @@ type cmdCtx struct {
 	stdin          *bufio.Reader
 	prepass        bool // the host's pre-pass (RunBindings): decide, print nothing, change nothing
 	warned         int  // warnings printed so far, which a launch stops on before it starts
+	// pending is the log directory of a launch whose record is written but whose session has
+	// not started (runlaunch.go's pendingLaunch); died is the last die's message.
+	pending     string
+	stopSignals func()
+	died        string
 }
 
 func (c *cmdCtx) checks() checks.Ctx { return checks.Ctx{Env: c.env.Env, OrgFile: c.env.OrgBlockList} }
@@ -141,6 +154,7 @@ func (c *cmdCtx) tilde(p string) string {
 
 // fail prints a refusal the bash prints itself before `exit 1` (not through die, so uncolored).
 func (c *cmdCtx) fail(err error) {
+	c.died = err.Error()
 	fmt.Fprintln(c.stderr, err.Error())
 	panic(exit(1))
 }
@@ -169,6 +183,34 @@ func (c *cmdCtx) missingArg(n, msg string) {
 	panic(exit(1))
 }
 
+// sessionIDArg is the session ID a command such as stop or logs takes as its first argument;
+// usage is its one-line usage ("Usage: sandbox stop <SESSION_ID>"). -h or --help prints usage, and
+// an argument that looks like a flag is refused rather than read as an ID (deviation.SessionIDArgs).
+func (c *cmdCtx) sessionIDArg(cmd string, args []string, usage string) string {
+	if len(args) == 0 || args[0] == "" {
+		c.missingArg("1", usage)
+	}
+	if deviation.Fixed(deviation.SessionIDArgs) {
+		for _, a := range args[1:] { // `stop <ID> --help` is a request for help, not a stop
+			if a == "-h" || a == "--help" {
+				args = []string{a}
+				break
+			}
+		}
+	}
+	if deviation.Fixed(deviation.SessionIDArgs) && strings.HasPrefix(args[0], "-") {
+		if args[0] == "-h" || args[0] == "--help" {
+			if deviation.Fixed(deviation.V3Help) {
+				c.usage("usage_" + cmd)
+			}
+			c.out("%s", usage)
+			panic(exit(0))
+		}
+		c.die("Unknown flag for '%s': %s (see 'sandbox %s --help')", cmd, args[0], cmd)
+	}
+	return args[0]
+}
+
 // getenv reads the environment the command sees.
 func (c *cmdCtx) getenv(k string) string {
 	if c.env.Getenv == nil {
@@ -193,7 +235,8 @@ func (c *cmdCtx) die(f string, a ...interface{}) {
 	if c.env.StderrTTY && !c.env.NoColor {
 		red, reset = "\033[31m", "\033[0m"
 	}
-	fmt.Fprintf(c.stderr, "%sERROR:%s %s\n", red, reset, fmt.Sprintf(f, a...))
+	c.died = fmt.Sprintf(f, a...)
+	fmt.Fprintf(c.stderr, "%sERROR:%s %s\n", red, reset, c.died)
 	panic(exit(1))
 }
 
@@ -234,6 +277,12 @@ const usageHistoryRepo = `  --history-repo <path>             Tier 2/3: keep the
 // usage prints one of bin/sandbox's usage texts (captured by testdata/gen-usage.sh) and ends with
 // status 0, as every usage function there does.
 func (c *cmdCtx) usage(name string) {
+	if deviation.Fixed(deviation.V3Help) {
+		if t, ok := helptext.Get(name, c.env.version()); ok {
+			io.WriteString(c.stdout, t)
+			panic(exit(0))
+		}
+	}
 	b, err := usageFS.ReadFile("usage/" + name + ".txt")
 	if err != nil {
 		panic(fmt.Sprintf("missing usage text %s", name))

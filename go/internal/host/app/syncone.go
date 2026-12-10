@@ -54,6 +54,11 @@ var epochRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // the host has no file watcher yet).
 var LiveSyncInterval = 3 * time.Second
 
+// LiveSyncIdleMax is the longest a repository waits between live passes while neither side changes
+// it: the wait doubles from LiveSyncInterval after each pass that moved nothing
+// (syncengine.IdleInterval), so the host's change reaches the VM within this at worst.
+var LiveSyncIdleMax = 15 * time.Second
+
 // syncRepo is one engine pass between host repository repo (absolute) and its VM copy, ws.
 func (a *app) syncRepo(ep driver.SSHEndpoint, repo string) (string, syncengine.Report, error) {
 	return a.syncLoop(ep, repo, nil, nil)
@@ -170,10 +175,12 @@ func (a *app) syncConn(ep driver.SSHEndpoint, repo, id, ws string, live context.
 		return err
 	}
 	if live != nil && live.Err() == nil {
+		interval := LiveSyncInterval
 	passes:
 		for {
 			start := time.Now()
 			r, err := e.Sync()
+			interval = syncengine.IdleInterval(interval, LiveSyncInterval, LiveSyncIdleMax, err != nil || r.Moved())
 			a.recordLedger(id, r.Ledger)
 			a.recordProblem(id, repo, r, err)
 			passed = passed || err == nil
@@ -189,7 +196,7 @@ func (a *app) syncConn(ep driver.SSHEndpoint, repo, id, ws string, live context.
 				break passes
 			case <-live.Done():
 				break passes
-			case <-time.After(syncengine.NextPass(LiveSyncInterval, time.Since(start))):
+			case <-time.After(syncengine.NextPass(interval, time.Since(start))):
 			}
 		}
 	}
@@ -208,6 +215,12 @@ func (a *app) syncConn(ep driver.SSHEndpoint, repo, id, ws string, live context.
 // syncOnce is `sandbox sync once --repo PATH`: one engine pass between a host repository and its
 // VM copy, for use before `sandbox run` drives the sync itself.
 func (a *app) syncOnce(args []string) int {
+	for _, v := range args {
+		if v == "-h" || v == "--help" {
+			fmt.Fprint(a.env.Stdout, syncUsage)
+			return 0
+		}
+	}
 	if len(args) != 2 || args[0] != "--repo" {
 		fmt.Fprint(a.env.Stderr, syncUsage)
 		return 1

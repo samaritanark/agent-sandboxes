@@ -127,6 +127,22 @@ type Report struct {
 	Diverged []string
 }
 
+// Moved is whether the pass changed anything on either side (files, git state, quarantine).
+func (r Report) Moved() bool {
+	return len(r.ToVM)+len(r.ToHost)+len(r.Quarantined)+len(r.Conflicts)+len(r.Ledger) > 0
+}
+
+// IdleInterval is the live sync's wait after a pass, given the wait before it: the base interval
+// after a pass that moved something, otherwise twice the last wait up to max. A repository nobody
+// is changing is then polled every max, one that changes at the base interval again from its next
+// pass; with dozens of repositories in a session most are idle (S8, 2026-11-29).
+func IdleInterval(last, base, max time.Duration, moved bool) time.Duration {
+	if moved || last < base {
+		return base
+	}
+	return min(2*last, max)
+}
+
 func (e *Engine) load() (State, error) {
 	fresh := func() State { return State{Base: map[string]string{}, Withheld: map[string]string{}, Copy: e.Copy} }
 	s := fresh()
@@ -183,7 +199,7 @@ func (e *Engine) gitPhase(state *State, vm map[string]string, rules syncgate.Rep
 			vmGit[p] = f
 		}
 	}
-	return e.syncGit(hg, repo, state, hg.scan(), vmGit, rules, rep)
+	return e.syncGit(hg, repo, state, hg.scan(&e.cache), vmGit, rules, rep)
 }
 
 // inGit is a path the work-tree sync leaves to the git rules.

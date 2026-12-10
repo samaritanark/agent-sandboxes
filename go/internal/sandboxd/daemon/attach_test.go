@@ -285,3 +285,176 @@ func TestAttachTwo(t *testing.T) {
 		t.Error("attached after both terminals went")
 	}
 }
+
+// TestAttachEndsWithSession: a session stopped while a terminal is attached (sandbox stop from
+// another terminal) ends the attach at once with ErrSessionEnded, through the socket, though the
+// command never exits by itself (the wedged Kata shim of 2026-11-29, whose run stayed attached).
+func TestAttachEndsWithSession(t *testing.T) {
+	r, ex, id := attachRig(t)
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.d.Serve(ctx, ln, nil)
+	inR, _, _ := os.Pipe()
+	_, outW, _ := os.Pipe()
+	got := make(chan error, 1)
+	go func() {
+		_, err := AttachCall(ctx, sock, Request{Op: "attach", ID: id, Args: []string{"claude"}}, [3]*os.File{inR, outW, outW}, nil)
+		got <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); len(ex.list()) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the command never started")
+		}
+	}
+	if err := r.d.Stop(context.Background(), id, "operator stop"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-got:
+		if !errors.Is(err, ErrSessionEnded) {
+			t.Fatalf("attach ended with %v, want ErrSessionEnded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach outlived its session")
+	}
+	p := ex.list()[0]
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		p.mu.Lock()
+		killed := len(p.sigs) > 0 && p.sigs[len(p.sigs)-1] == syscall.SIGKILL
+		p.mu.Unlock()
+		if killed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command was not killed")
+		}
+	}
+	// the detach is recorded (then counted off) after the client was told, since the teardown held
+	// the lock; wait for it before the test's directories go
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		r.d.mu.Lock()
+		n := r.d.attached[id]
+		r.d.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the attach was never counted off")
+		}
+	}
+}
+
+// hungRuntime is a runtime whose shim stopped answering: Running waits until its caller gives up.
+type hungRuntime struct {
+	*execer
+	hung bool
+	// every answers one probe in every: a shim slow under load, not wedged (0: hung decides)
+	every int
+	mu    sync.Mutex
+	calls int
+}
+
+func (h *hungRuntime) Running(ctx context.Context, id string) (bool, error) {
+	h.mu.Lock()
+	h.calls++
+	n := h.calls
+	h.mu.Unlock()
+	if h.every > 0 && n%h.every == 0 || h.every == 0 && !h.hung {
+		return h.execer.Running(ctx, id)
+	}
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+
+func fastProbes(t *testing.T) {
+	i, to, n := ProbeInterval, ProbeTimeout, ProbeFailures
+	ProbeInterval, ProbeTimeout, ProbeFailures = 10*time.Millisecond, 20*time.Millisecond, 3
+	t.Cleanup(func() { ProbeInterval, ProbeTimeout, ProbeFailures = i, to, n })
+}
+
+// TestAttachRuntimeUnresponsive: when the runtime stops answering while attached, the attach ends
+// with ErrRuntimeUnresponsive (and an audit record) instead of holding the terminal forever; the
+// session itself is left for a stop.
+func TestAttachRuntimeUnresponsive(t *testing.T) {
+	fastProbes(t)
+	r, ex, id := attachRig(t)
+	h := &hungRuntime{execer: ex, hung: true}
+	r.d.Runtime = h
+	inR, _, _ := os.Pipe()
+	_, outW, _ := os.Pipe()
+	got := make(chan error, 1)
+	go func() {
+		_, err := r.d.Attach(context.Background(), id, []string{"claude"}, false, AttachIO{Stdin: inR, Stdout: outW, Stderr: outW}, [2]uint16{}, nil, nil)
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		if !errors.Is(err, ErrRuntimeUnresponsive) {
+			t.Fatalf("attach ended with %v, want ErrRuntimeUnresponsive", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach never noticed the runtime stopped answering")
+	}
+	r.d.mu.Lock()
+	_, live := r.d.live[id]
+	r.d.mu.Unlock()
+	if !live {
+		t.Fatal("the session should be left running for a stop")
+	}
+}
+
+// TestAttachRuntimeAnswering: probes a runtime answers never end an attach.
+func TestAttachRuntimeAnswering(t *testing.T) {
+	fastProbes(t)
+	r, ex, id := attachRig(t)
+	r.d.Runtime = &hungRuntime{execer: ex}
+	inR, inW, _ := os.Pipe()
+	_, outW, _ := os.Pipe()
+	got := make(chan int, 1)
+	go func() {
+		code, _ := r.d.Attach(context.Background(), id, []string{"claude"}, false, AttachIO{Stdin: inR, Stdout: outW, Stderr: outW}, [2]uint16{}, nil, nil)
+		got <- code
+	}()
+	time.Sleep(200 * time.Millisecond) // twenty probes
+	fmt.Fprintln(inW, "exit")
+	select {
+	case code := <-got:
+		if code != 3 {
+			t.Fatalf("exit %d, want the command's 3", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach did not end with its command")
+	}
+}
+
+// TestAttachRuntimeIntermittent: a runtime that misses probes but answers before ProbeFailures in a
+// row (a shim slow under load) keeps the attach: only consecutive misses count.
+func TestAttachRuntimeIntermittent(t *testing.T) {
+	fastProbes(t)
+	// a missed probe gives up at once, so each ends long before the next starts, even under load
+	ProbeInterval, ProbeTimeout = 40*time.Millisecond, time.Millisecond
+	r, ex, id := attachRig(t)
+	r.d.Runtime = &hungRuntime{execer: ex, every: ProbeFailures} // misses two, answers the third
+	inR, inW, _ := os.Pipe()
+	_, outW, _ := os.Pipe()
+	got := make(chan error, 1)
+	go func() {
+		_, err := r.d.Attach(context.Background(), id, []string{"claude"}, false, AttachIO{Stdin: inR, Stdout: outW, Stderr: outW}, [2]uint16{}, nil, nil)
+		got <- err
+	}()
+	time.Sleep(600 * time.Millisecond) // fifteen probes
+	fmt.Fprintln(inW, "exit")
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Fatalf("attach ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach did not end with its command")
+	}
+}

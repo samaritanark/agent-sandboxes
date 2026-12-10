@@ -193,7 +193,9 @@ type Daemon struct {
 	live   map[string]*limits.Times
 	leaves map[string]*sessionLeaves // the live sessions that intercept
 	// attached counts each live session's attached terminals (attach.go)
-	attached  map[string]int
+	attached map[string]int
+	// ended closes when a live session ends, so that its attaches end with it (attach.go)
+	ended     map[string]chan struct{}
 	attachSeq int
 	// readable names each live session's readable secrets' variables, for the attach wrapper
 	readable map[string][]string
@@ -377,6 +379,10 @@ func (d *Daemon) Start(ctx context.Context, raw []byte) (string, error) {
 		d.leaves = map[string]*sessionLeaves{}
 	}
 	d.live[id] = &limits.Times{Started: d.now(), KeepAlive: spec.KeepAlive}
+	if d.ended == nil {
+		d.ended = map[string]chan struct{}{}
+	}
+	d.ended[id] = make(chan struct{})
 	if len(spec.Readable) > 0 {
 		if d.readable == nil {
 			d.readable = map[string][]string{}
@@ -747,6 +753,10 @@ func (d *Daemon) Stop(ctx context.Context, id, reason string) error {
 // files. A resource that cannot be removed is recorded as teardown-incomplete. failed marks the
 // session FAILED first.
 func (d *Daemon) end(ctx context.Context, id, reason string, failed bool) error {
+	if ch, ok := d.ended[id]; ok {
+		close(ch) // its attaches end now, not when the runtime answers (attach.go)
+		delete(d.ended, id)
+	}
 	delete(d.live, id)
 	delete(d.deps, id)
 	delete(d.leaves, id)

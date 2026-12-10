@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -251,38 +252,99 @@ func (r *Runtime) Restart(ctx context.Context, id string, creator cio.Creator) e
 	return r.Start(ctx, id, creator)
 }
 
+// ShimTimeout bounds each call Destroy makes to a microVM's shim, so that a shim that stopped
+// serving cannot hold a teardown (and sandboxd's lock) forever. A variable for the tests.
+var ShimTimeout = 15 * time.Second
+
+// SweepWait is how long Destroy's leftover sweep waits for the killed processes to exit.
+var SweepWait = 5 * time.Second
+
 // Destroy stops and removes id's microVM, its container, and its snapshot: SIGTERM, then SIGKILL
-// after grace. Something already gone is not an error, so teardown can be repeated.
+// after grace. Something already gone is not an error, so teardown can be repeated. When the
+// shim does not answer or is gone, the microVM's processes are killed and Kata's run directories
+// removed (Sweep), and containerd is asked again, which then cleans up after the dead shim; what
+// still cannot be removed is in the error.
 func (r *Runtime) Destroy(ctx context.Context, id string, grace time.Duration) error {
+	err := r.destroy(ctx, id, grace)
+	left, serr := Sweep("/proc", "/proc/self/mountinfo", id, SweepWait)
+	if err == nil && serr == nil && len(left) == 0 {
+		return nil
+	}
+	if err != nil {
+		// the shim's processes are gone now: containerd's next call finds the shim dead and
+		// deletes the task and container
+		if err2 := r.destroy(ctx, id, grace); err2 != nil {
+			left = append([]string{err2.Error()}, left...)
+		} else if serr == nil && len(left) == 0 {
+			return nil
+		}
+	}
+	if serr != nil {
+		left = append(left, "leftover sweep: "+serr.Error())
+	}
+	return fmt.Errorf("microVM %s: %s", id, strings.Join(left, "; "))
+}
+
+// destroy is Destroy's containerd half, each shim call bounded by ShimTimeout.
+func (r *Runtime) destroy(ctx context.Context, id string, grace time.Duration) error {
 	ctx = ctxNS(ctx)
-	c, err := r.c.LoadContainer(ctx, id)
+	call := func() (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, ShimTimeout) }
+	cctx, cancel := call()
+	c, err := r.c.LoadContainer(cctx, id)
+	cancel()
 	if errdefs.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if t, err := c.Task(ctx, nil); err == nil {
-		if st, err := t.Status(ctx); err == nil && st.Status != client.Stopped {
-			wait, werr := t.Wait(ctx)
-			if werr == nil && t.Kill(ctx, syscall.SIGTERM) == nil {
+	cctx, cancel = call()
+	t, err := c.Task(cctx, nil)
+	cancel()
+	if err == nil {
+		cctx, cancel = call()
+		st, serr := t.Status(cctx)
+		cancel()
+		if serr != nil && !errdefs.IsNotFound(serr) {
+			return fmt.Errorf("task %s status: %w", id, serr)
+		}
+		if serr == nil && st.Status != client.Stopped {
+			// wait's context lives until the task is gone or given up on
+			wctx, wcancel := context.WithTimeout(ctx, grace+2*ShimTimeout)
+			defer wcancel()
+			wait, werr := t.Wait(wctx)
+			kill := func(sig syscall.Signal) error {
+				kctx, kcancel := call()
+				defer kcancel()
+				return t.Kill(kctx, sig)
+			}
+			if werr == nil && kill(syscall.SIGTERM) == nil {
 				select {
 				case <-wait:
 				case <-time.After(grace):
-					t.Kill(ctx, syscall.SIGKILL)
-					<-wait
+					kill(syscall.SIGKILL)
+					select {
+					case <-wait:
+					case <-wctx.Done():
+						return fmt.Errorf("task %s did not exit after SIGKILL", id)
+					}
 				}
 			} else {
-				t.Kill(ctx, syscall.SIGKILL)
+				kill(syscall.SIGKILL)
 			}
 		}
-		if _, err := t.Delete(ctx, client.WithProcessKill); err != nil && !errdefs.IsNotFound(err) {
+		cctx, cancel = call()
+		_, err := t.Delete(cctx, client.WithProcessKill)
+		cancel()
+		if err != nil && !errdefs.IsNotFound(err) {
 			return fmt.Errorf("delete task %s: %w", id, err)
 		}
 	} else if !errdefs.IsNotFound(err) {
-		return err
+		return fmt.Errorf("task %s: %w", id, err)
 	}
-	if err := c.Delete(ctx, client.WithSnapshotCleanup); err != nil && !errdefs.IsNotFound(err) {
+	cctx, cancel = call()
+	defer cancel()
+	if err := c.Delete(cctx, client.WithSnapshotCleanup); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("delete container %s: %w", id, err)
 	}
 	return nil

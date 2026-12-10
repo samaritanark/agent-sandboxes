@@ -1,0 +1,14 @@
+Usage: sandbox resume <SESSION_ID> [--keep-alive]
+                      [--i-accept-unmasked-secrets] [--i-accept-unvetted-repo]
+                      [--i-accept-vetting-drift]
+
+Reconnects to a session. If it is still running, re-attaches. If it was
+stopped, recreates it from its record when possible (not tier 3, opencode,
+or a profile with secrets); otherwise prints the 'sandbox run' command to
+relaunch an equivalent.
+
+Recreating a Tier 2/3 session re-runs the workspace gates against the LIVE
+repo (the agent may have changed it since launch). The --i-accept-* flags
+waive a gate exactly as on 'sandbox run', so a session launched with a waiver
+can be resumed, while the default still fails closed. Each waiver used is
+recorded in the session's audit log.

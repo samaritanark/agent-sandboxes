@@ -234,6 +234,20 @@ const (
 	// uses instead, whatever else is mounted (owner decision 2026-12-09, reversing the per-set-only
 	// rule of 2026-11-30 for launches that ask). The session record keeps it for resume.
 	HistoryRepo ID = "history-repo"
+	// SessionIDArgs: `stop` and `logs` took their first argument as the session ID whatever it
+	// was, so `sandbox stop --help` stopped (and closed the record of) a session named "--help".
+	// -h and --help now print the usage line, and any other argument starting with "-" is refused.
+	SessionIDArgs ID = "session-id-args"
+	// AbandonedLaunchEnds: a launch that stopped after writing its session record but before the
+	// session started (an error, Ctrl-C at a prompt, the terminal's connection dropping) left the
+	// record without an end, so `sandbox list` showed it running forever. The record now gets an
+	// end time and end_reason not-started (with the error, or the signal).
+	AbandonedLaunchEnds ID = "abandoned-launch-ends"
+	// V3Help: help was v2's text, which describes pods, k3s, Cilium, and Hubble, lists v2's
+	// commands only (no vm, sync, doctor, or migrate), and lacks v3's run options; and only a
+	// running VM could print it. Help is now v3's (internal/helptext), and the host prints it
+	// itself; `list`, `cleanup`, `stop`, and `logs` have help of their own.
+	V3Help ID = "v3-help"
 )
 
 var (

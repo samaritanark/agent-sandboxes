@@ -28,6 +28,8 @@ var allowed = map[string][]string{
 	"yamllist": {},
 	// whether a file is a terminal, for both binaries
 	"tty": {},
+	// v3's help texts, printed by the host binary and the in-VM CLI alike
+	"helptext": {},
 	// the broker store's entry format: the host seals, the VM stores and opens (D-32)
 	"brokerseal": {},
 	// the session spec the policy CLI hands sandboxd (design 5.4.2): data and its structural checks
@@ -78,13 +80,13 @@ var allowed = map[string][]string{
 	// the workspace mount rules (masks, read-only exec vectors) and their tables
 	"mounts": {"bashcompat", "config", "gate"},
 	// the in-VM CLI is the policy layer's front end, so it may use every policy package
-	"cli": {"agents", "allowlist", "audit", "bashcompat", "brokerseal", "catalogue", "checks", "config", "deviation", "gate", "jqjson",
+	"cli": {"agents", "helptext", "allowlist", "audit", "bashcompat", "brokerseal", "catalogue", "checks", "config", "deviation", "gate", "jqjson",
 		"l7", "link", "mounts", "onboard", "sandboxd/limits", "secretcmd", "secrets", "sessionspec", "tier", "vetting", "workspace"},
 
 	// The host binary's packages (design 5.1). They import only each other.
 	"host/driver":  {},
 	"host/release": {},
-	"host/app": {"brokerseal", "historysync", "secrets", "host/auditpull", "host/brokerkey", "host/driver", "host/gitobj", "host/gitref", "host/release", "host/sizing",
+	"host/app": {"brokerseal", "helptext", "historysync", "secrets", "host/auditpull", "host/brokerkey", "host/driver", "host/gitobj", "host/gitref", "host/release", "host/sizing",
 		"host/syncengine", "host/syncgate", "opstate"},
 	"host/sizing":     {},
 	"host/syncgate":   {"tables", "yamllist"},
@@ -113,7 +115,7 @@ var allowed = map[string][]string{
 // Adding a policy package here is a design change, not a code change.
 func hostSafe(name string) bool {
 	switch name {
-	case "tables", "opstate", "yamllist", "syncproto", "tty", "brokerseal", "historysync",
+	case "tables", "opstate", "yamllist", "syncproto", "tty", "brokerseal", "historysync", "helptext",
 		// the secret command and its store (files only), and the named fixes it consults
 		"secretcmd", "secrets", "deviation":
 		return true

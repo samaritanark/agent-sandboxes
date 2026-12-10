@@ -1,0 +1,5 @@
+Usage: sandbox list
+
+List the sessions running in the sandbox VM, then the recent session records
+in ~/.sandbox/logs with their start and end times ("running" while a session
+has no end).

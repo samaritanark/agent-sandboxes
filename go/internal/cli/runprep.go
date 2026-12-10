@@ -308,6 +308,7 @@ func runPrepare(c *cmdCtx, s *LaunchSpec) SessionRecord {
 	if line != "" {
 		c.out("%s", line)
 	}
+	c.pendingLaunch(rec.LogDir)
 	rec.DomainCount = len(domains)
 	if agents.SessionIDFlag(s.Agent) != "" {
 		rec.AgentSessionID = c.uuid()

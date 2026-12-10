@@ -213,11 +213,47 @@ func TestProxy(t *testing.T) {
 	if len(tr.pushes) != 1 {
 		t.Fatalf("%d operator-state pushes before one command", len(tr.pushes))
 	}
-	// unknown commands and no arguments are the in-VM CLI's to answer
+	// unknown commands are the in-VM CLI's to answer
 	run(t, d, tr, "", "bogus")
-	run(t, d, tr, "")
-	if len(tr.runs) != 3 || !reflect.DeepEqual(tr.runs[2], []string{"sandbox"}) {
+	if len(tr.runs) != 2 || !reflect.DeepEqual(tr.runs[1], []string{"sandbox", "bogus"}) {
 		t.Fatalf("runs %q", tr.runs)
+	}
+}
+
+// TestHelpWithoutVM: help is the host's to print, from v3's texts: with no VM at all, and without
+// a run's side effects (no state pushed, nothing run in the VM). A help flag anywhere on a
+// session command's line is help, so `stop <ID> --help` stops nothing.
+func TestHelpWithoutVM(t *testing.T) {
+	tr := &fakeTransport{release: goodRelease}
+	d := &driver.Mock{State: driver.NotCreated}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "  vm           Start, stop, inspect"},
+		{[]string{"--help"}, "  doctor       Check the VM"},
+		{[]string{"help"}, "  migrate      Carry a v2 install"},
+		{[]string{"run", "--help"}, "  --history-repo <path>"},
+		{[]string{"run", "--tier", "3", "--help"}, "  --runtime <kata|gvisor>"},
+		{[]string{"stop", "ses-20261129-010934-8993", "--help"}, "Usage: sandbox stop <SESSION_ID>"},
+		{[]string{"cleanup", "--help"}, "Usage: sandbox cleanup [--older-than <DAYS>]"},
+		{[]string{"status", "--help"}, "Usage: sandbox status"},
+		{[]string{"secret", "--help"}, "BINDINGS (v3):"},
+	} {
+		r := run(t, d, tr, t.TempDir(), c.args...)
+		if r.rc != 0 || !strings.Contains(r.out, c.want) || r.err != "" {
+			t.Errorf("%q: %d %q\n%s", c.args, r.rc, r.err, r.out)
+		}
+	}
+	if len(tr.runs) != 0 || len(tr.pushes) != 0 {
+		t.Errorf("help reached the VM: runs %q, %d pushes", tr.runs, len(tr.pushes))
+	}
+	// commands with the host's own usage still print it
+	if r := run(t, d, tr, "", "onboard", "--help"); r.rc != 0 || !strings.Contains(r.out, "claude|codex|copilot|grok|opencode") {
+		t.Errorf("onboard: %+v", r)
+	}
+	if r := run(t, d, tr, "", "sync", "once", "--help"); r.rc != 0 || !strings.Contains(r.out, "sync once --repo") {
+		t.Errorf("sync once: %+v", r)
 	}
 }
 

@@ -73,6 +73,13 @@ func sessionDirs(logs string) []string {
 // cmdList is cmd_list: the active sessions (v2 asked the cluster; see above) and the recent
 // session logs.
 func cmdList(c *cmdCtx, args []string) {
+	if deviation.Fixed(deviation.V3Help) {
+		for _, a := range args {
+			if a == "-h" || a == "--help" {
+				c.usage("usage_list")
+			}
+		}
+	}
 	c.out("Active pods in namespace 'sandbox':")
 	c.out("")
 	c.activeSessions()
@@ -106,10 +113,7 @@ func isRegularFile(p string) bool { st, err := os.Stat(p); return err == nil && 
 
 // cmdLogs is cmd_logs: one session's record, transcript files, and workspace change log.
 func cmdLogs(c *cmdCtx, args []string) {
-	if len(args) == 0 || args[0] == "" {
-		c.missingArg("1", "Usage: sandbox logs <SESSION_ID>")
-	}
-	sid := args[0]
+	sid := c.sessionIDArg("logs", args, "Usage: sandbox logs <SESSION_ID>")
 	dir := c.env.LogsDir + "/" + sid
 	if !isDir(dir) {
 		c.die("Session not found: %s (looked in %s)", sid, dir)
@@ -157,6 +161,9 @@ func cmdCleanup(c *cmdCtx, args []string) {
 		if v, ok := flagValue(c, args, &i, "--older-than"); ok {
 			days = v
 			continue
+		}
+		if (args[i] == "-h" || args[i] == "--help") && deviation.Fixed(deviation.V3Help) {
+			c.usage("usage_cleanup")
 		}
 		c.die("Unknown option: %s", args[i])
 	}

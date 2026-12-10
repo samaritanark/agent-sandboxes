@@ -15,13 +15,11 @@ import (
 
 // cmdStop is cmd_stop.
 func cmdStop(c *cmdCtx, args []string) {
-	if len(args) == 0 || args[0] == "" {
-		c.missingArg("1", "Usage: sandbox stop <SESSION_ID>")
-	}
+	id := c.sessionIDArg("stop", args, "Usage: sandbox stop <SESSION_ID>")
 	if c.env.Launch.Sessions == nil {
 		c.die("'stop' is not yet available in the Go port of the sandbox CLI: the session runtime (sandboxd) does not exist yet.")
 	}
-	c.stopSession(args[0])
+	c.stopSession(id)
 }
 
 // stopSession is cmd_stop's body, which run's own teardown also uses.

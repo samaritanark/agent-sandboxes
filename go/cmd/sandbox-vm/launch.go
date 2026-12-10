@@ -49,7 +49,14 @@ func (sandboxd) Start(spec *sessionspec.Spec) error {
 }
 
 func (sandboxd) Attach(id string, cmd []string) (int, error) {
-	return attachclient.Attach(daemon.Socket, id, cmd)
+	code, err := attachclient.Attach(daemon.Socket, id, cmd)
+	switch {
+	case errors.Is(err, daemon.ErrSessionEnded):
+		err = cli.ErrSessionEnded
+	case errors.Is(err, daemon.ErrRuntimeUnresponsive):
+		err = cli.ErrRuntimeUnresponsive
+	}
+	return code, err
 }
 
 func (sandboxd) List() ([]cli.SessionState, error) {

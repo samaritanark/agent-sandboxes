@@ -1,0 +1,5 @@
+Usage: sandbox status
+
+Show the sandbox VM's state, its network daemon, its image version, and the
+host-reach control (the same as 'sandbox vm status'). 'sandbox doctor' runs
+the fuller checks.

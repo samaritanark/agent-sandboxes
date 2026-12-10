@@ -146,9 +146,9 @@ func TestRunBindingsOutputChecked(t *testing.T) {
 		!strings.Contains(r.err, "could not ask the sandbox VM") {
 		t.Errorf("failed pre-pass: %+v", r)
 	}
-	// help: the run prints its usage
+	// help: the host prints run's usage itself, asking the VM nothing (TestHelpWithoutVM)
 	tr = &fakeTransport{release: goodRelease, bindings: `{"stop":{"status":0,"message":""}}`}
-	if r := runState(t, tr, k, state, "run", "--help"); r.rc != 0 || len(tr.ctl) != 0 || len(tr.runs) != 1 {
+	if r := runState(t, tr, k, state, "run", "--help"); r.rc != 0 || len(tr.ctl) != 0 || len(tr.runs) != 0 || !strings.HasPrefix(r.out, "sandbox run — ") {
 		t.Errorf("help: %+v", r)
 	}
 }

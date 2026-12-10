@@ -1,0 +1,5 @@
+Usage: sandbox logs <SESSION_ID>
+
+Show a session's audit record: session.json, its events, and (tier 2/3) the
+workspace files it changed. 'sandbox flows <SESSION_ID>' shows its outbound
+connections.

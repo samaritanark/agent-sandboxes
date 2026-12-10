@@ -27,6 +27,7 @@ type fakeSessions struct {
 	listErr    error
 	allowed    []string
 	allowErr   error
+	attachErr  error
 }
 
 func (f *fakeSessions) Start(s *sessionspec.Spec) error {
@@ -35,7 +36,7 @@ func (f *fakeSessions) Start(s *sessionspec.Spec) error {
 }
 func (f *fakeSessions) Attach(id string, cmd []string) (int, error) {
 	f.attached = append(f.attached, append([]string{id}, cmd...))
-	return 0, nil
+	return 0, f.attachErr
 }
 func (f *fakeSessions) Stop(id, reason string) error {
 	f.stopped = append(f.stopped, id+" "+reason)

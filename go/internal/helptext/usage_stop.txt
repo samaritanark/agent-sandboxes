@@ -1,0 +1,5 @@
+Usage: sandbox stop <SESSION_ID>
+
+Stop a session and tear it down: its microVMs, network, gateway, and brokered
+credentials go, a terminal still attached to it is detached, and its record
+is closed (with the workspace diff for tier 2/3). Find IDs with 'sandbox list'.

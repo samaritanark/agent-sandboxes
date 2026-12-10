@@ -28,7 +28,10 @@ import (
 const onboardUsage = `sandbox onboard — Put an agent's login into the sandbox VM's credential broker
 
 USAGE:
-  sandbox onboard [--agent claude|codex|copilot|grok] [--dry-run] [--from-auth-json FILE]
+  sandbox onboard [--agent claude|codex|copilot|grok|opencode] [--dry-run] [--from-auth-json FILE]
+
+  --agent defaults to claude (all is the same as claude). v2's --force and --skip-config are
+  accepted and do nothing.
 
 CLAUDE CODE:
   1. On this machine, run:  claude setup-token

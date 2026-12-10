@@ -534,6 +534,21 @@ func runDecide(c *cmdCtx, args []string) LaunchSpec {
 // session record (B3), then the launch through sandboxd. The host read --infra-kubeconfig and
 // sealed its credentials (design 5.9.5, which replaces v2's Step 1b); the clusters arrive in KubeEnv.
 func cmdRun(c *cmdCtx, args []string) {
+	defer func() {
+		// a launch that dies between its record and its start records its end
+		// (deviation.AbandonedLaunchEnds); a signal's end is recorded where it is caught
+		if c.pending != "" {
+			r := recover()
+			why := "the launch stopped before the session started"
+			if c.died != "" {
+				why = c.died
+			}
+			c.endPending(why)
+			if r != nil {
+				panic(r)
+			}
+		}
+	}()
 	s := runDecide(c, args)
 	if c.env.StopAtDecisions && c.env.RunHandoff != nil {
 		c.env.RunHandoff(s, nil)
@@ -557,6 +572,7 @@ func cmdRun(c *cmdCtx, args []string) {
 	}
 	rec := runPrepare(c, &s)
 	if c.env.RunHandoff != nil {
+		c.startedLaunch() // the handoff (a test's) owns the record from here
 		c.env.RunHandoff(s, &rec)
 		return
 	}
