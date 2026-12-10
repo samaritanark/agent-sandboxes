@@ -2131,3 +2131,5 @@ HT = "internal/helptext/helptext.go"
 m(HT, '\t\tif a == "--" {\n\t\t\tbreak\n\t\t}', '', "TestCommand", pkg="helptext")
 m(HT, '\tcase "-h", "--help", "help":\n\t\treturn Get("usage", version)', '\tcase "-h", "--help":\n\t\treturn Get("usage", version)', "TestCommand", pkg="helptext")
 m(HT, '\treturn strings.ReplaceAll(string(b), "@VERSION@", version), true', '\treturn string(b), true', "TestCommand", pkg="helptext")
+m("internal/cli/run.go", '\t\tif homedir != "" {\n\t\t\tc.warn("--homedir has no effect in v3', '\t\tif false {\n\t\t\tc.warn("--homedir has no effect in v3', "TestHomedirDeprecated", pkg="cli")
+m("internal/cli/run.go", '\t\tif c.env.AgentHomeOverride != "" {', '\t\tif false {', "TestHomedirDeprecated", pkg="cli")

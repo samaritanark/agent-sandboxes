@@ -207,6 +207,16 @@ func runDecide(c *cmdCtx, args []string) LaunchSpec {
 	}
 	homedir := s.HomeDir
 	s.HomeDir = c.env.AgentHomeOverride
+	if deviation.Fixed(deviation.HomedirDeprecated) {
+		// nothing reads HomeDir in v3: say so, and keep it empty
+		if homedir != "" {
+			c.warn("--homedir has no effect in v3 and is deprecated: agent logins and history live in the sandbox VM (see 'sandbox onboard'). It will be removed in a future release.")
+		}
+		if c.env.AgentHomeOverride != "" {
+			c.warn("SANDBOX_AGENT_HOME_OVERRIDE has no effect in v3 and is deprecated: agent logins and history live in the sandbox VM. It will be removed in a future release.")
+		}
+		s.HomeDir, homedir = "", ""
+	}
 	if homedir != "" {
 		if c.env.IsMacOS {
 			c.warn("--homedir is not supported on macOS (the pod mounts a VM-local agent-home); ignoring.")

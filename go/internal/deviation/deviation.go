@@ -248,6 +248,11 @@ const (
 	// running VM could print it. Help is now v3's (internal/helptext), and the host prints it
 	// itself; `list`, `cleanup`, `stop`, and `logs` have help of their own.
 	V3Help ID = "v3-help"
+	// HomedirDeprecated: `run --homedir` (and SANDBOX_AGENT_HOME_OVERRIDE) chose the host
+	// directory behind the agent's home. v3 keeps agent logins and history in the sandbox VM, so
+	// both were accepted and silently ignored. They now warn that they have no effect and are
+	// deprecated (owner decision 2026-12-10: remove them in a later release).
+	HomedirDeprecated ID = "homedir-deprecated"
 )
 
 var (

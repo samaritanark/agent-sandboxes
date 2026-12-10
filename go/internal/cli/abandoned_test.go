@@ -217,3 +217,26 @@ func TestV3HelpCoversRunFlags(t *testing.T) {
 		t.Fatalf("found only %d flags in runDecide: the test no longer reads the parser", n)
 	}
 }
+
+// TestHomedirDeprecated: --homedir and SANDBOX_AGENT_HOME_OVERRIDE have no effect in v3, so a
+// launch says so (the warning counts toward the pause before the session starts) and carries
+// neither into the launch.
+func TestHomedirDeprecated(t *testing.T) {
+	defer deviation.Force(deviation.HomedirDeprecated)()
+	e, fs, home := launchEnv(t)
+	e.AgentHomeOverride = filepath.Join(home, "override")
+	var errb bytes.Buffer
+	if rc := Run([]string{"run", "--homedir", "~/agent-home"}, e, &bytes.Buffer{}, &errb); rc != 0 || len(fs.started) != 1 {
+		t.Fatalf("%d %s", rc, errb.String())
+	}
+	for _, w := range []string{"WARN: --homedir has no effect in v3 and is deprecated", "WARN: SANDBOX_AGENT_HOME_OVERRIDE has no effect in v3"} {
+		if !strings.Contains(errb.String(), w) {
+			t.Errorf("missing %q in\n%s", w, errb.String())
+		}
+	}
+	errb.Reset()
+	e, _, _ = launchEnv(t)
+	if Run([]string{"run"}, e, &bytes.Buffer{}, &errb); strings.Contains(errb.String(), "deprecated") {
+		t.Errorf("warned without either:\n%s", errb.String())
+	}
+}

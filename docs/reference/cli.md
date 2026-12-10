@@ -173,8 +173,9 @@ this page says otherwise.
 - `configure-network`: the VM follows your machine's networking.
 - `install` and `uninstall` no longer take v2's cluster flags (`--pod-cidr`,
   `--service-cidr`, `--apiserver-port`, `--dns`, `--keep-*`).
-- `run --homedir` is still accepted but has no effect: there is no agent home
-  to point at.
+- `run --homedir` (and `SANDBOX_AGENT_HOME_OVERRIDE`) is deprecated: it is still
+  accepted but has no effect, since there is no agent home to point at, and a
+  launch warns when either is given. It will be removed in a future release.
 
 ### Not available yet
 

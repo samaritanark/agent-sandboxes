@@ -63,9 +63,10 @@ OPTIONS:
                                     while you are attached.
   --infra-endpoint <URL>            Extra infra endpoint URL (tier 3, repeatable)
   --dry-run                         Print the session spec without starting it
-  --homedir <DIR>                   Accepted for v2 compatibility; no effect in
-                                    v3 (agent logins and history live in the
-                                    sandbox VM; see 'sandbox onboard')
+  --homedir <DIR>                   Deprecated: no effect in v3 (agent logins
+                                    and history live in the sandbox VM; see
+                                    'sandbox onboard'). Warns when given; will
+                                    be removed in a future release.
   --name <NAME>                     Human-readable session name
   --keep-alive                      Leave the session running after you detach
                                     (default: it is stopped when you leave, to
