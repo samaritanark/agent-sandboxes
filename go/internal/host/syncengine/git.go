@@ -379,6 +379,10 @@ func (e *Engine) syncGit(hg *hostGit, repo *gitref.Repo, st *State, host, vm map
 	if err := e.syncIndex(hg, st, host, vm, rules, store, idLen, rep); err != nil {
 		return err
 	}
+	if len(e.placeWant) > 0 {
+		e.readPlaced(hg, store, idLen)
+	}
+	// (with none, place still takes back what it placed: the host no longer has the file)
 
 	// 5. Every other .git file: host to VM; VM changes ignored or quarantined.
 	paths := map[string]bool{}
@@ -545,4 +549,33 @@ func (e *Engine) syncIndex(hg *hostGit, st *State, host, vm map[string]string, r
 	}
 	g.IndexHostFP, g.IndexVMFP = newHost, newVM
 	return nil
+}
+
+// readPlaced reads, from the host's index as merged, the committed versions of the pass's masked
+// files that git tracks at stage 0 as regular files (place puts them in the VM). Only those paths'
+// blobs are read. An index that cannot be read gives none, so place takes back what it placed (the
+// VM's git then sees the files deleted, as before the placing).
+func (e *Engine) readPlaced(hg *hostGit, store *gitobj.Store, idLen int) {
+	b, err := hg.ReadFile(".git/index")
+	if err != nil {
+		return
+	}
+	ix, err := syncgate.ParseIndex(b, idLen)
+	if err != nil {
+		return
+	}
+	for _, en := range ix.Entries {
+		if en.Stage != 0 || en.IntentToAdd || !e.placeWant[en.Path] || (en.Mode != 0o100644 && en.Mode != 0o100755) {
+			continue
+		}
+		kind, body, err := store.Read(hex.EncodeToString(en.ID))
+		if err != nil || kind != "blob" {
+			continue
+		}
+		if len(body) > syncproto.MaxBody {
+			e.note(fmt.Sprintf("not placed in the VM: the committed version of %s is larger than %d MiB", en.Path, syncproto.MaxBody>>20))
+			continue
+		}
+		e.placeBlob[en.Path] = placedBlob{data: body, exec: en.Mode == 0o100755}
+	}
 }

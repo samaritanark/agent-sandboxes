@@ -19,7 +19,7 @@ var allowed = map[string][]string{
 	"deviation":  {},
 	"bashcompat": {"deviation"},
 	"config":     {"bashcompat", "deviation", "yamllist"},
-	"gate":       {"bashcompat", "config", "deviation", "tables"},
+	"gate":       {"gitindex", "bashcompat", "config", "deviation", "tables"},
 	// rule tables shared by the policy layer and the host's sync gate: data only
 	"tables": {},
 	// the operator-state push (5.1.4): the host builds it, the in-VM binary receives it
@@ -78,7 +78,10 @@ var allowed = map[string][]string{
 	// the session allowlist: built-in and extra domains through the block lists
 	"allowlist": {"checks"},
 	// the workspace mount rules (masks, read-only exec vectors) and their tables
-	"mounts": {"bashcompat", "config", "gate"},
+	"mounts": {"bashcompat", "config", "gate", "gitindex"},
+	// git's index codec (no git process): the sync gate's rule 7, and what the VM's CLI asks of a
+	// copy's index (deviation.CommittedMasks)
+	"gitindex": {},
 	// the in-VM CLI is the policy layer's front end, so it may use every policy package
 	"cli": {"agents", "helptext", "allowlist", "audit", "bashcompat", "brokerseal", "catalogue", "checks", "config", "deviation", "gate", "jqjson",
 		"l7", "link", "mounts", "onboard", "sandboxd/limits", "secretcmd", "secrets", "sessionspec", "tier", "vetting", "workspace"},
@@ -89,7 +92,7 @@ var allowed = map[string][]string{
 	"host/app": {"brokerseal", "helptext", "historysync", "secrets", "host/auditpull", "host/brokerkey", "host/driver", "host/gitobj", "host/gitref", "host/release", "host/sizing",
 		"host/syncengine", "host/syncgate", "opstate"},
 	"host/sizing":     {},
-	"host/syncgate":   {"tables", "yamllist"},
+	"host/syncgate":   {"gitindex", "tables", "yamllist"},
 	"host/gitobj":     {},
 	"host/syncengine": {"host/gitobj", "host/gitref", "host/syncgate", "syncproto"},
 	"host/lima":       {"host/driver", "host/hostbin", "host/sizing"},
@@ -116,6 +119,8 @@ var allowed = map[string][]string{
 func hostSafe(name string) bool {
 	switch name {
 	case "tables", "opstate", "yamllist", "syncproto", "tty", "brokerseal", "historysync", "helptext",
+		// git's index codec, which the host's sync gate has always used (moved out for the VM)
+		"gitindex",
 		// the secret command and its store (files only), and the named fixes it consults
 		"secretcmd", "secrets", "deviation":
 		return true

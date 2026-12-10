@@ -938,12 +938,27 @@ operator to apply or discard explicitly.
    to a masked path made in the VM is never written to the host. (Without the
    second half, an agent could create `.env` in the VM and overwrite the
    operator's real `.env`.) In-guest empty overlays remain as defense in depth.
+   **Except committed content (owner decision 2026-12-10):** a masked file that
+   git tracks reaches the VM copy as git has it (the blob the host's index
+   names), never as the host's own file. That content is already in the
+   repository's objects, which the VM has, so it reveals nothing `git show`
+   would not; without it the VM's git saw the file deleted, and agents kept
+   offering to restore it (a security team's canary `.env`, a committed
+   `.npmrc`). The host's copy, changed or not, still never crosses; an agent's
+   change to the placed version is quarantined like any masked change and never
+   overwritten; the placed version goes when the host stops having the file or
+   git stops tracking it. The in-guest overlay stands aside for a file (or a
+   directory of files) git tracks unchanged in the VM copy, and the secret gate
+   counts a finding in one as committed, visible to the agent, reported without
+   blocking (deviation `committed-masks`).
    S1 found that Kata's file mask truncates any file already present at that
    path in the VM copy when the microVM starts (directory masks and read-only
-   overlays do not). This is harmless only because masked files are never in
-   the VM copy; the gate MUST NOT report the empty placeholder as a change,
-   and P-12 MUST assert that the VM copy never holds real content at a masked
-   path.
+   overlays do not). This is harmless only because the VM copy holds no host
+   content at a masked path: a placed file is unmasked (it is clean by
+   construction, written byte for byte as git stores it), and what a mask still
+   covers is the agent's own; the gate MUST NOT report the empty placeholder as
+   a change, and P-12 MUST assert that the VM copy never holds the host's own
+   content at a masked path.
 2. **Host-exec vectors never flow VM → host.** These paths are synced host →
    VM only; creation, modification, or deletion of them in the VM is never
    propagated:
@@ -1864,7 +1879,7 @@ implementations until the bash is deleted (S8, D-34).
 | P-09 | No cross-session / sibling reach | Egress-only isolation (session ingress admits any cluster source, `lib/policy.sh:288-294`) | Per-session namespaces, no route | `test-cross-session` (new): session A dials session B's gateway, resolver, and dependency addresses; all fail | None |
 | P-10 | Catalogue-only dependencies, digest-pinned, own allowlists, built from empty | `lib/catalogue.sh`, `lib/dependency.sh` | Same; behind the gateway | `test-catalogue` (keep) + `test-dependency-isolation` (new): dependency cannot reach agent, siblings, or unlisted hosts | Catalogue unit yes; rest YAML greps |
 | P-11 | Workspace is the only writable host path; Tier 1 scratch | hostPath / emptyDir | VM copy + sync / scratch; no host mounts | `test-workspace-scope` (new) + `test-vm-no-host-mounts` (new) | None |
-| P-12 | Sensitive-path masking (+ per-repo) | Empty overlays on paths present at launch | Bidirectional sync exclusion + in-guest overlays | `test-masking` (new): masked files absent from VM copy, empty in guest, and a guest-created `.env` never reaches the host | Only `.env` on a hand-built pod; real masking only in manual `test-probe` |
+| P-12 | Sensitive-path masking (+ per-repo) | Empty overlays on paths present at launch | Bidirectional sync exclusion + in-guest overlays | `test-masking` (new): masked files absent from VM copy (a tracked one present only as git's version), empty in guest unless tracked unchanged, and a guest-created `.env` never reaches the host | Only `.env` on a hand-built pod; real masking only in manual `test-probe` |
 | P-13 | Host-exec vectors read-only | RO mounts when present | Host-enforced host→VM-only sync (§5.6.2) + in-guest RO | `test-sync-exec-vectors` (new): every listed path, incl. `core.hooksPath` target and submodule hooks, created or modified in the guest never reaches the host | YAML assertions only |
 | P-14 | Secret gate | betterleaks on host repo | betterleaks on VM copy, pre-microVM | `test-secret-gate` (keep) | Yes (unit, extensive) |
 | P-15 | Repo vetting | `lib/vetting.sh` on host | In-VM verification; host signing | `test-vetting` (keep) + host-signing test (new) | Yes (unit, extensive) |

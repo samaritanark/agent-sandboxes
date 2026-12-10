@@ -183,6 +183,12 @@ this page says otherwise.
   or else its first repository, with the count of the others
   (`rbac+34/claude`) instead of `multi/claude`; a `--name` is shown as given.
   `status <SESSION_ID>` describes one session.
+- A masked file that git tracks (a security team's canary `.env`, a committed
+  `.npmrc`) is in the sandbox as git has it (committed, or staged with
+  `git add`), so git there no longer sees it deleted; only changes you have
+  not `git add`ed stay on your machine. The secret
+  gate reports a secret in such a file as committed (the agent can read it)
+  instead of masked, and does not block on it.
 
 ### Not available yet
 

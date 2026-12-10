@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
+	"github.com/samaritanark/agent-sandboxes/go/internal/gitindex"
 	"io"
 	"os"
 	"os/exec"
@@ -423,6 +424,18 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 
 	var out []string
 	enc := encryptedFiles{}
+	var clean *gitindex.Clean
+	committed := func(r string) *gitindex.Clean {
+		if clean == nil {
+			clean = gitindex.OpenClean(r)
+		}
+		return clean
+	}
+	defer func() {
+		if clean != nil {
+			clean.Close()
+		}
+	}()
 	ok, rc := betterleaksRun(e, realRepo, reportPath, cfgPath, ignore, "")
 	if !ok {
 		return append(out, fmt.Sprintf("error\tbetterleaks scan failed (exit %d)", rc))
@@ -445,6 +458,9 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 			class = "sealed"
 		case IsPathMasked(repo, relpath):
 			class = "yes"
+			if deviation.Fixed(deviation.CommittedMasks) && committed(realRepo).File(relpath) {
+				class = "committed" // in git's objects: the mask cannot hide it
+			}
 		case LeakscanFindingAccepted(acceptFile, realRepo, relpath, ruleid, line):
 			class = "accepted"
 		}

@@ -65,7 +65,7 @@ func cmdCheck(c *cmdCtx, args []string) {
 	}
 	accept.Close()
 	defer os.Remove(accept.Name())
-	unmasked, encrypted, accepted, gitconfig, failed := 0, 0, 0, 0, false
+	unmasked, encrypted, accepted, committed, gitconfig, failed := 0, 0, 0, 0, 0, false
 	var entries []string
 	for _, row := range gate.ScanRepoSecrets(c.env.Env, ws, accept.Name(), c.stderr) {
 		f := bashcompat.SplitTab(row, 5)
@@ -80,6 +80,9 @@ func cmdCheck(c *cmdCtx, args []string) {
 			encrypted++
 		case "accepted":
 			accepted++
+		case "committed": // deviation.CommittedMasks
+			committed++
+			c.out("  COMMITTED: %s:%s:%s", rel, rule, ln)
 		case "no", "gitconfig":
 			unmasked++
 			c.out("  UNMASKED: %s:%s:%s", rel, rule, ln)
@@ -95,6 +98,9 @@ func cmdCheck(c *cmdCtx, args []string) {
 	}
 	if accepted > 0 {
 		c.out("  %d finding(s) accepted via the vetted exceptions list — not gated.", accepted)
+	}
+	if committed > 0 {
+		c.out("  %d finding(s) in masked files git tracks unchanged: git holds that content, so the agent can read it — not gated.", committed)
 	}
 	switch {
 	case failed:

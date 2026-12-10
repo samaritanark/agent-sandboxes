@@ -259,6 +259,16 @@ const (
 	// first, with the count of the others ("rbac+34/claude"); a name given with --name is kept.
 	// `sandbox status <ID>` describes that session: its state, repositories, and the domains `sandbox allow` added.
 	SessionLabels ID = "session-labels"
+	// CommittedMasks: a masked file that git tracks (a security team's canary .env, a committed
+	// .npmrc) was hidden by an empty overlay (v2) or left out of the VM's copy (v3), so git in the
+	// sandbox showed it changed or deleted and agents kept offering to restore it; yet its content
+	// was in the repository's objects all along, readable with git show. The VM's copy now holds
+	// git's version, the blob the index names (committed, or staged with git add; the host's own
+	// file still never crosses), the mask stands aside for a
+	// file or directory git tracks unchanged, and the secret gate counts a finding in such a file
+	// as committed (the agent can read it) rather than hidden, reported without blocking (owner
+	// decision 2026-12-10).
+	CommittedMasks ID = "committed-masks"
 )
 
 var (

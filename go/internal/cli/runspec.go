@@ -13,6 +13,7 @@ import (
 	"github.com/samaritanark/agent-sandboxes/go/internal/agents"
 	"github.com/samaritanark/agent-sandboxes/go/internal/allowlist"
 	"github.com/samaritanark/agent-sandboxes/go/internal/catalogue"
+	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
 	"github.com/samaritanark/agent-sandboxes/go/internal/mounts"
 	"github.com/samaritanark/agent-sandboxes/go/internal/sandboxd/limits"
 	"github.com/samaritanark/agent-sandboxes/go/internal/sessionspec"
@@ -111,7 +112,11 @@ func (c *cmdCtx) buildSpec(s LaunchSpec, rec SessionRecord, in SpecInputs) (*ses
 		}
 		target := mounts.MountPath(repo, len(s.Repos))
 		spec.Mounts = append(spec.Mounts, sessionspec.Mount{Kind: sessionspec.Workspace, Source: copyDir, Target: target})
-		for _, m := range append(mounts.Masks(i, copyDir), mounts.Readonly(i, copyDir)...) {
+		masks := mounts.Masks(i, copyDir)
+		if deviation.Fixed(deviation.CommittedMasks) {
+			masks = mounts.DropCommitted(masks, copyDir)
+		}
+		for _, m := range append(masks, mounts.Readonly(i, copyDir)...) {
 			t := target + "/" + m.Rel
 			switch m.Kind {
 			case mounts.MaskFile:

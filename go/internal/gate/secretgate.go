@@ -127,7 +127,7 @@ func SecretGateRepos(d GateDeps, accept, endpointTrusted, acceptUnvetted string,
 	fmt.Fprintln(out, "  Scanning workspace(s) for secrets with betterleaks...")
 
 	var unmasked, gitconfig []string
-	totalMasked, totalEncrypted, totalAccepted := 0, 0, 0
+	totalMasked, totalEncrypted, totalAccepted, totalCommitted := 0, 0, 0, 0
 	for _, repo := range repos {
 		if strings.TrimRight(d.LoadRepoAcceptedSecrets(repo), "\n") != "" {
 			d.Warn(fmt.Sprintf("%s: accepted_secrets: in %s is no longer honored — run 'sandbox exceptions migrate --repo %s' to move it to %s.",
@@ -157,6 +157,8 @@ func SecretGateRepos(d GateDeps, accept, endpointTrusted, acceptUnvetted string,
 			switch m {
 			case "yes":
 				totalMasked++
+			case "committed":
+				totalCommitted++
 			case "sealed":
 				totalEncrypted++
 			case "accepted":
@@ -173,6 +175,9 @@ func SecretGateRepos(d GateDeps, accept, endpointTrusted, acceptUnvetted string,
 	if totalMasked > 0 {
 		fmt.Fprintf(out, "  %d secret finding(s) reside in masked paths (hidden from the agent).\n", totalMasked)
 	}
+	if totalCommitted > 0 {
+		fmt.Fprintf(out, "  %d secret finding(s) are in masked files git tracks unchanged: git already holds that content, so the agent WILL read these.\n", totalCommitted)
+	}
 	if totalEncrypted > 0 {
 		fmt.Fprintf(out, "  %d secret finding(s) are encrypted at rest (SealedSecret/SOPS); the agent reads only ciphertext.\n", totalEncrypted)
 	}
@@ -185,9 +190,19 @@ func SecretGateRepos(d GateDeps, accept, endpointTrusted, acceptUnvetted string,
 		src = "commit"
 	}
 	counts := fmt.Sprintf("masked=%d, encrypted=%d, accepted=%d, source=%s", totalMasked, totalEncrypted, totalAccepted, src)
+	if deviation.Fixed(deviation.CommittedMasks) {
+		counts = fmt.Sprintf("masked=%d, committed=%d, encrypted=%d, accepted=%d, source=%s", totalMasked, totalCommitted, totalEncrypted, totalAccepted, src)
+	}
 	summary = fmt.Sprintf("no unmasked secrets (%s)", counts)
 
+	if totalCommitted > 0 { // say so in the record too: the agent reads these
+		summary = fmt.Sprintf("no unmasked secrets besides %d committed (%s)", totalCommitted, counts)
+	}
 	if len(unmasked) == 0 && len(gitconfig) == 0 {
+		if totalCommitted > 0 {
+			fmt.Fprintf(out, "  betterleaks: no unmasked secrets besides the %d committed above.\n", totalCommitted)
+			return 0, summary
+		}
 		fmt.Fprintln(out, "  betterleaks: no unmasked secrets.")
 		return 0, summary
 	}

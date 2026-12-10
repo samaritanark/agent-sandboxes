@@ -53,7 +53,10 @@ func (s *StreamVM) Call(h syncproto.Header, body []byte) (syncproto.Header, []by
 type State struct {
 	Base     map[string]string `json:"base"`     // path -> fingerprint both sides had at the last sync
 	Withheld map[string]string `json:"withheld"` // path -> the VM fingerprint already quarantined
-	Git      GitState          `json:"git"`
+	// Placed: masked path -> the fingerprint of the committed version the sync put in the VM (the
+	// host's own copy never crosses; see place)
+	Placed map[string]string `json:"placed,omitempty"`
+	Git    GitState          `json:"git"`
 	// Copy is the epoch of the VM copy this state was made against (Engine.Copy).
 	Copy string `json:"copy,omitempty"`
 }
@@ -84,6 +87,11 @@ type Engine struct {
 	cacheSaved  time.Time
 	noted       map[string]bool // notes already made (note)
 	notes       []string        // the pass's notes from note
+
+	// the pass's masked paths the host has as files, and their committed versions from the host's
+	// index (readPlaced)
+	placeWant map[string]bool
+	placeBlob map[string]placedBlob
 }
 
 // cacheSaveEvery is how often a live sync writes its fingerprint cache (and at its end).
@@ -144,7 +152,9 @@ func IdleInterval(last, base, max time.Duration, moved bool) time.Duration {
 }
 
 func (e *Engine) load() (State, error) {
-	fresh := func() State { return State{Base: map[string]string{}, Withheld: map[string]string{}, Copy: e.Copy} }
+	fresh := func() State {
+		return State{Base: map[string]string{}, Withheld: map[string]string{}, Placed: map[string]string{}, Copy: e.Copy}
+	}
 	s := fresh()
 	b, err := os.ReadFile(e.StateFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -164,6 +174,9 @@ func (e *Engine) load() (State, error) {
 	}
 	if s.Withheld == nil {
 		s.Withheld = map[string]string{}
+	}
+	if s.Placed == nil {
+		s.Placed = map[string]string{}
 	}
 	return s, nil
 }
@@ -303,6 +316,7 @@ func hostFP(root *os.Root, p string) (string, []byte, error) {
 func (e *Engine) sync() (rep Report, err error) {
 	e.notes = nil
 	defer func() { rep.Notes = append(rep.Notes, e.notes...) }()
+	e.placeWant, e.placeBlob = map[string]bool{}, map[string]placedBlob{}
 	state, err := e.load()
 	if err != nil {
 		return rep, err
@@ -360,8 +374,12 @@ func (e *Engine) sync() (rep Report, err error) {
 	for _, p := range sorted {
 		b, h, v := state.Base[p], host[p], vm[p]
 		if syncgate.IsMasked(p, e.Host, rules) {
-			// Rule 1: never crosses. A VM version is kept for review (once), never written.
-			if v != "" && v != h && !withheld(state, p, v) {
+			// Rule 1: never crosses. A VM version is kept for review (once), never written. The
+			// committed version the sync placed there (place) is not the agent's.
+			if strings.HasPrefix(h, "file:") {
+				e.placeWant[p] = true
+			}
+			if v != "" && v != h && v != state.Placed[p] && !withheld(state, p, v) {
 				c, got, err := e.fromVM(p, v, b)
 				if errors.Is(err, errTooLarge) {
 					state.Withheld[p] = v
@@ -444,6 +462,9 @@ func (e *Engine) sync() (rep Report, err error) {
 	}
 	// git state, by the ref, HEAD, index, and object rules
 	if err := e.gitPhase(&state, vm, rules, &rep); err != nil {
+		return rep, err
+	}
+	if err := e.place(state, vm, &rep); err != nil {
 		return rep, err
 	}
 	if len(batch) > 0 {
@@ -666,4 +687,70 @@ func setBase(s State, p, fp string) {
 	} else {
 		s.Base[p] = fp
 	}
+}
+
+// placedBlob is a masked file's committed version: the blob the host's index names for it.
+type placedBlob struct {
+	data []byte
+	exec bool
+}
+
+// place puts in the VM, for each masked file that git tracks, the version git has (the blob the
+// host's index names), never the host's own file (rule 1 holds: that content is in the
+// repository's objects, which the VM has, so it reveals nothing git show would not). Without it
+// the VM's git saw the tracked file deleted, and agents kept offering to restore it (S8,
+// 2026-12-10). A version the agent made is left alone; a placed one goes when the host stops
+// having the file or git stops tracking it.
+func (e *Engine) place(state State, vm map[string]string, rep *Report) error {
+	paths := map[string]bool{}
+	for p := range e.placeWant {
+		paths[p] = true
+	}
+	for p := range state.Placed {
+		paths[p] = true
+	}
+	sorted := make([]string, 0, len(paths))
+	for p := range paths {
+		sorted = append(sorted, p)
+	}
+	sort.Strings(sorted)
+	for _, p := range sorted {
+		v, prev := vm[p], state.Placed[p]
+		want := "" // placeBlob holds only paths the host has as files (placeWant)
+		b, tracked := e.placeBlob[p]
+		if tracked {
+			want = syncproto.Fingerprint("file", b.data, b.exec, "")
+		}
+		switch {
+		case want != "" && v == want:
+			state.Placed[p] = want
+		case want != "" && (v == "" || v == prev):
+			r, _, err := e.VM.Call(syncproto.Header{Op: syncproto.OpWrite, Path: p, Base: v, Exec: b.exec}, b.data)
+			if err != nil {
+				return fmt.Errorf("VM write %s: %w", p, err)
+			}
+			if r.Err != "" {
+				rep.Unsynced = append(rep.Unsynced, fmt.Sprintf("VM write %s: %s", p, r.Err))
+				continue
+			}
+			if r.FP == want {
+				state.Placed[p] = want
+				rep.ToVM = append(rep.ToVM, p)
+			}
+		case want == "" && prev != "" && v == prev:
+			r, _, err := e.VM.Call(syncproto.Header{Op: syncproto.OpDelete, Path: p, Base: v}, nil)
+			if err != nil {
+				return fmt.Errorf("VM delete %s: %w", p, err)
+			}
+			if r.Err != "" {
+				rep.Unsynced = append(rep.Unsynced, fmt.Sprintf("VM delete %s: %s", p, r.Err))
+				continue
+			}
+			delete(state.Placed, p)
+			rep.ToVM = append(rep.ToVM, p)
+		case want == "" && prev != "":
+			delete(state.Placed, p) // the agent's version now: left alone
+		}
+	}
+	return nil
 }

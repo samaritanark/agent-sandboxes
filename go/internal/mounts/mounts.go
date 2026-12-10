@@ -14,6 +14,7 @@ import (
 	"github.com/samaritanark/agent-sandboxes/go/internal/bashcompat"
 	"github.com/samaritanark/agent-sandboxes/go/internal/config"
 	"github.com/samaritanark/agent-sandboxes/go/internal/gate"
+	"github.com/samaritanark/agent-sandboxes/go/internal/gitindex"
 )
 
 // ReadonlyPath is one READONLY_WORKSPACE_PATHS entry: a workspace-relative path and whether it is
@@ -98,6 +99,22 @@ func Masks(i int, repo string) []Mount {
 	}
 	if isDir(repo + "/" + gate.MaskedDirPath) {
 		out = append(out, Mount{Repo: i, Rel: gate.MaskedDirPath, Kind: MaskDir, Index: -1, Kube: true})
+	}
+	return out
+}
+
+// DropCommitted is ms without the masks over what git tracks unchanged in repo (a file, or a
+// directory holding only such files): their content is in the repository's objects, so a mask
+// hides nothing and only makes git report them changed or deleted (deviation.CommittedMasks).
+func DropCommitted(ms []Mount, repo string) []Mount {
+	clean := gitindex.OpenClean(repo)
+	defer clean.Close()
+	var out []Mount
+	for _, m := range ms {
+		if (m.Kind == MaskFile && clean.File(m.Rel)) || (m.Kind == MaskDir && clean.Dir(m.Rel)) {
+			continue
+		}
+		out = append(out, m)
 	}
 	return out
 }

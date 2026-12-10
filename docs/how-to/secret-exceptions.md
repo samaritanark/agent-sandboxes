@@ -17,6 +17,13 @@ You have three ways to get past a finding, and they are not equal:
 | `--i-accept-unmasked-secrets` | Accepts **every** finding for one launch | Never a good habit — it's the blunt instrument this feature exists to replace |
 | `sandbox exceptions add` | Accepts **one specific finding**, reviewed, and only on a vetted repo | The finding is a genuine false positive and the agent still needs the file |
 
+A mask hides only what git does not have. If git tracks the file, git's version of it (the
+committed one, or the one you have staged with `git add`) is in the repository the agent works in
+(`git show :.env`), so the sandbox gives the agent that version, and the gate reports a secret in
+it as committed (visible to the agent) rather than masked. That is how a security team's canary
+`.env` behaves: visible, and not blocking. Only changes you have not `git add`ed stay on your
+machine.
+
 This page is about the third one.
 
 In v3 the gate runs in the sandbox VM, against its copy of each repository (synced from your
