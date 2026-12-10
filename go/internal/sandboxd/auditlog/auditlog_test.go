@@ -204,3 +204,39 @@ func TestBrokerEvent(t *testing.T) {
 		}
 	}
 }
+
+// TestLastSeq: the last record's sequence number, from the file's end; from the whole file when
+// the end holds no record; 0 for none.
+func TestLastSeq(t *testing.T) {
+	root := t.TempDir()
+	if n, err := LastSeq(root, "s-last", Flows); n != 0 || err != nil {
+		t.Errorf("no file: %d %v", n, err)
+	}
+	f, _ := Open(root, "s-last", Flows)
+	for i := 0; i < 3; i++ {
+		f.Append("flow", nil)
+	}
+	if n, err := LastSeq(root, "s-last", Flows); n != 3 || err != nil {
+		t.Errorf("short: %d %v", n, err)
+	}
+	// longer than the part read from the end
+	pad := strings.Repeat("x", 1000)
+	for i := 0; i < 2*tailBytes/1000; i++ {
+		f.Append("flow", map[string]any{"pad": pad})
+	}
+	want := uint64(3 + 2*tailBytes/1000)
+	if n, err := LastSeq(root, "s-last", Flows); n != want || err != nil {
+		t.Errorf("long: %d %v, want %d", n, err, want)
+	}
+	// an end without a record (a torn write, junk): the whole file is read
+	p := filepath.Join(root, "s-last", Flows)
+	w, _ := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+	w.WriteString(strings.Repeat("y", tailBytes+10))
+	w.Close()
+	if n, err := LastSeq(root, "s-last", Flows); n != want || err != nil {
+		t.Errorf("junk end: %d %v, want %d", n, err, want)
+	}
+	if _, err := LastSeq(root, "../etc", Flows); err == nil {
+		t.Error("traversal")
+	}
+}

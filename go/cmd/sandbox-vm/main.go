@@ -78,6 +78,7 @@ const resumeRepos = "__resume-repos"
 // everything it is given.
 const (
 	auditSessions = "__audit-sessions"
+	auditHeads    = "__audit-heads" // each session with its logs' last sequence numbers
 	auditRead     = "__audit-read"
 	auditMaxRead  = 8 << 20
 )
@@ -93,6 +94,26 @@ func main() {
 		}
 		for _, s := range ss {
 			os.Stdout.WriteString(s + "\n")
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == auditHeads {
+		ss, err := auditlog.Sessions(auditlog.Root)
+		if err != nil {
+			os.Stderr.WriteString("ERROR: " + err.Error() + "\n")
+			os.Exit(1)
+		}
+		for _, s := range ss {
+			line := s
+			for _, name := range []string{auditlog.Events, auditlog.Flows} { // auditpull.Files' order
+				n, err := auditlog.LastSeq(auditlog.Root, s, name)
+				if err != nil {
+					os.Stderr.WriteString("ERROR: " + err.Error() + "\n")
+					os.Exit(1)
+				}
+				line += " " + strconv.FormatUint(n, 10)
+			}
+			os.Stdout.WriteString(line + "\n")
 		}
 		return
 	}

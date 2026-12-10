@@ -24,6 +24,7 @@ import (
 // The VM side's hidden commands (cmd/sandbox-vm) and files (sandboxd/auditlog).
 const (
 	VMSessions = "__audit-sessions"
+	VMHeads    = "__audit-heads" // each session and its files' last sequence numbers, in Files' order
 	VMRead     = "__audit-read"
 	Gaps       = "gaps.jsonl"
 	// MaxRead is one round's output; MaxLine one record; MaxFile a host file's size.
@@ -84,9 +85,35 @@ func appendLine(path string, b []byte) error {
 	return f.Close()
 }
 
-// Pull fetches every session's new records into dest (~/.sandbox/logs).
+// Pull fetches every session's new records into dest (~/.sandbox/logs). It asks the VM for each
+// log's last sequence number first, in one round trip, and reads only the logs that are ahead of
+// the host's copy; an image without that command (VMHeads) has each log read.
 func Pull(ctx context.Context, run Runner, vmCommand, dest string, now func() time.Time) (Report, error) {
 	var rep Report
+	heads, herr := run(ctx, []string{vmCommand, VMHeads}, 1<<20)
+	if herr == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(heads)), "\n") {
+			f := strings.Fields(line)
+			if len(f) == 0 {
+				continue
+			}
+			if len(f) != 1+len(Files) || !idRE.MatchString(f[0]) {
+				rep.Refused = append(rep.Refused, "session line "+strconv.Quote(line))
+				continue
+			}
+			for i, name := range Files {
+				vmLast, err := strconv.ParseUint(f[1+i], 10, 64)
+				if err != nil {
+					rep.Refused = append(rep.Refused, "session line "+strconv.Quote(line))
+					break
+				}
+				if err := pullIfBehind(ctx, run, vmCommand, dest, f[0], name, vmLast, now, &rep); err != nil {
+					return rep, fmt.Errorf("%s/%s: %w", f[0], name, err)
+				}
+			}
+		}
+		return rep, nil
+	}
 	out, err := run(ctx, []string{vmCommand, VMSessions}, 1<<20)
 	if err != nil {
 		return rep, fmt.Errorf("listing the VM's session logs: %w", err)
@@ -107,6 +134,27 @@ func Pull(ctx context.Context, run Runner, vmCommand, dest string, now func() ti
 		}
 	}
 	return rep, nil
+}
+
+// pullIfBehind pulls one log when the VM's last sequence number is past the host's. A VM that
+// reports too low a number withholds records, which it could do by not returning them anyway.
+func pullIfBehind(ctx context.Context, run Runner, vmCommand, dest, session, name string, vmLast uint64, now func() time.Time, rep *Report) error {
+	dir := filepath.Join(dest, session)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, name)
+	if st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() {
+		return errors.New("the host log is not a regular file")
+	}
+	hostLast, _, err := lastSeq(path)
+	if err != nil {
+		return err
+	}
+	if vmLast <= hostLast {
+		return nil
+	}
+	return pullFile(ctx, run, vmCommand, dir, session, name, now, rep)
 }
 
 func pullFile(ctx context.Context, run Runner, vmCommand, dir, session, name string, now func() time.Time, rep *Report) error {

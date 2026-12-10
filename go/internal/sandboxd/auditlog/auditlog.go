@@ -11,9 +11,11 @@ package auditlog
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -137,6 +139,69 @@ func Sessions(root string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// tailBytes is how much of a log's end LastSeq reads to find its last record (several of the
+// largest records the host accepts).
+const tailBytes = 256 << 10
+
+// LastSeq is the sequence number of a session file's last record, 0 when it has none (or no file):
+// the host compares it with the last it holds and reads the file only when it is behind, so a
+// pull does not cost a round trip per session (sequence numbers only grow within a file). It reads
+// the file's end, and the whole file only when the end holds no record.
+func LastSeq(root, session, name string) (uint64, error) {
+	if !idRE.MatchString(session) || (name != Events && name != Flows) {
+		return 0, fmt.Errorf("auditlog: invalid session or file")
+	}
+	r, err := os.Open(filepath.Join(root, session, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+	st, err := r.Stat()
+	if err != nil {
+		return 0, err
+	}
+	last := func(b []byte, partial bool) (uint64, bool) {
+		lines := bytes.Split(b, []byte("\n"))
+		if partial {
+			lines = lines[1:] // the first line may begin before the part read
+		}
+		for i := len(lines) - 1; i >= 0; i-- {
+			var rec struct {
+				Seq uint64 `json:"seq"`
+			}
+			if json.Unmarshal(lines[i], &rec) == nil && rec.Seq > 0 {
+				return rec.Seq, true
+			}
+		}
+		return 0, false
+	}
+	if off := st.Size() - tailBytes; off > 0 {
+		b := make([]byte, tailBytes)
+		n, err := r.ReadAt(b, off)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return 0, err
+		}
+		if seq, ok := last(b[:n], true); ok {
+			return seq, nil
+		}
+		if _, err := r.Seek(0, io.SeekStart); err != nil {
+			return 0, err
+		}
+	}
+	var seq uint64 // the whole file: a short one, or an end without a record
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		if s, ok := last(sc.Bytes(), false); ok && s > seq {
+			seq = s
+		}
+	}
+	return seq, sc.Err()
 }
 
 // ReadAfter returns a session file's records with a sequence number above after, whole lines only,

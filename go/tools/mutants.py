@@ -2148,3 +2148,15 @@ m(ST, 'jqRawField(e, "type", "") == "allowlist-extended"', 'jqRawField(e, "type"
 m(ST, '\tif len(args) > 1 {\n\t\tc.die("Usage: sandbox status [SESSION_ID]")\n\t}', '', "TestStatusSession", pkg="cli")
 m(ST, '\tif !isDir(dir) {\n\t\tc.die("Session not found', '\tif false {\n\t\tc.die("Session not found', "TestStatusSession", pkg="cli")
 m("internal/host/app/app.go", '\t\t\tif len(args) > 1 { // status <SESSION_ID>', '\t\t\tif len(args) > 9 { // status <SESSION_ID>', "TestProxy", pkg="host/app")
+# the audit pull asks for each log's last sequence number and reads only logs ahead of the host's
+AP = "internal/host/auditpull/auditpull.go"
+m(AP, '\tif vmLast <= hostLast {\n\t\treturn nil\n\t}', '', "TestPullHeads", pkg="host/auditpull")
+m(AP, '\tif vmLast <= hostLast {', '\tif vmLast <= hostLast+1 {', "TestPullHeads", pkg="host/auditpull")
+m(AP, '\t\t\tif len(f) != 1+len(Files) || !idRE.MatchString(f[0]) {', '\t\t\tif len(f) < 1+len(Files) {', "TestPullHeads", pkg="host/auditpull")
+m(AP, '\tif st, err := os.Lstat(path); err == nil && !st.Mode().IsRegular() {\n\t\treturn errors.New("the host log is not a regular file")\n\t}\n\thostLast', '\thostLast', "TestPullHeads", pkg="host/auditpull")
+AL = "internal/sandboxd/auditlog/auditlog.go"
+m(AL, '\t\t\tlines = lines[1:] // the first line may begin before the part read', '', "TestLastSeq", pkg="sandboxd/auditlog",
+  equivalent="a record cut at its start keeps its closing brace and so is never one JSON object, so it is never taken for the last record")
+m(AL, '\t\tif seq, ok := last(b[:n], true); ok {\n\t\t\treturn seq, nil\n\t\t}', '\t\tseq, _ := last(b[:n], true)\n\t\treturn seq, nil', "TestLastSeq", pkg="sandboxd/auditlog")
+m(AL, '\t\tif s, ok := last(sc.Bytes(), false); ok && s > seq {', '\t\tif s, ok := last(sc.Bytes(), false); ok && seq == 0 {', "TestLastSeq", pkg="sandboxd/auditlog")
+m(AL, '\t\tfor i := len(lines) - 1; i >= 0; i-- {', '\t\tfor i := 0; i < len(lines); i++ {', "TestLastSeq", pkg="sandboxd/auditlog")
