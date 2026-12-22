@@ -100,6 +100,9 @@ func exceptionsAdd(c *cmdCtx, args []string) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		c.die("exceptions add: jq is required but was not found on PATH.")
 	}
+	if err := gate.CheckScanner(); err != nil {
+		c.die("exceptions add: %v. Nothing was recorded.", err)
+	}
 	ignoreFile := config.RepoIgnoreFile(repo)
 	for _, spec := range specs {
 		// With ExceptionSpecOneLine a spec with a line break is refused before anything is

@@ -106,18 +106,22 @@ func sha256File(p string) string {
 }
 
 // operatorConfig is _leakscan_operator_config: a betterleaks config the operator supplies, to be
-// used verbatim, or "" to generate one.
-func operatorConfig(e config.Env) string {
+// used verbatim, or "" to generate one. A config meant for a betterleaks this release does not
+// drive is not used (deviation.ScannerVersion).
+func operatorConfig(e config.Env, warn io.Writer) string {
 	ov := config.ResolveOverlayPath(e)
 	if ov == "" {
 		return ""
+	}
+	usable := func(p string) bool {
+		return !deviation.Fixed(deviation.ScannerVersion) || v2OnlyConfig(p) == ""
 	}
 	if url := leakscanConfigURL(e); url != "" {
 		cache := e.CacheDir + "/betterleaks.toml"
 		pin := config.ExtractYAMLScalar(e.UserConfig, "leakscan_config_sha256")
 		src := config.ExtractYAMLScalar(e.UserConfig, "leakscan_config_source")
 		if config.IsFile(cache) && pin != "" && src == url {
-			if cur := sha256File(cache); cur != "" && cur == pin {
+			if cur := sha256File(cache); cur != "" && cur == pin && usable(cache) {
 				return cache
 			}
 		}
@@ -125,6 +129,12 @@ func operatorConfig(e config.Env) string {
 	}
 	for _, f := range []string{"betterleaks.toml", ".betterleaks.toml"} {
 		if config.IsFile(ov + "/" + f) {
+			if !usable(ov + "/" + f) {
+				if warn != nil {
+					fmt.Fprintf(warn, "the overlay's %s is written for betterleaks v2 (%s), which this sandbox release does not support; scanning with the generated config.\n", f, v2OnlyConfig(ov+"/"+f))
+				}
+				return ""
+			}
 			return ov + "/" + f
 		}
 	}
@@ -384,6 +394,10 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 		return nil
 	}
 
+	if err := CheckScanner(); err != nil {
+		return []string{"error\t" + err.Error()}
+	}
+
 	// A root ignore file with a non-relative fingerprint would blind the scanner: fail closed.
 	for _, ignf := range []string{config.RepoIgnoreName, config.RepoIgnoreFallback} {
 		p := realRepo + "/" + ignf
@@ -403,7 +417,7 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 	report.Close()
 	defer os.Remove(reportPath)
 
-	cfgPath := operatorConfig(e)
+	cfgPath := operatorConfig(e, warn)
 	if cfgPath == "" {
 		f, _ := os.CreateTemp(e.TmpDir, "sandbox-leakcfg-")
 		cfgPath = f.Name()
@@ -526,7 +540,7 @@ func FingerprintsFor(e config.Env, repo, relpath, rule, line string) (fps []stri
 	reportPath := report.Name()
 	report.Close()
 	defer os.Remove(reportPath)
-	cfgPath := operatorConfig(e)
+	cfgPath := operatorConfig(e, nil)
 	if cfgPath == "" {
 		f, _ := os.CreateTemp(e.TmpDir, "sandbox-bl-cfg-")
 		cfgPath = f.Name()

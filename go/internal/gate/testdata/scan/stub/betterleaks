@@ -7,6 +7,8 @@
 # the log is identical between runs and between the bash and Go callers.
 set -u
 norm() { sed -e "s|$STUB_ROOT|<T>|g" -e 's|/sandbox-leakcfg-[A-Za-z0-9]*|/<gen-config>|g' -e 's|/sandbox-leakscan-[A-Za-z0-9]*|/<report>|g' -e 's|/sandbox-leakignore-[A-Za-z0-9]*|/<empty-ignore-dir>|g'; }
+# `version` is the port's check before a scan (deviation scanner-version); the bash never asks.
+if [[ "${1:-}" == version ]]; then echo "${STUB_VERSION-1.8.1}"; exit 0; fi
 sub=dir
 [[ "${1:-}" == dir ]] || { echo "stub: unexpected subcommand ${1:-}" >> "$STUB_LOG"; exit 99; }
 target="$2"; shift 2

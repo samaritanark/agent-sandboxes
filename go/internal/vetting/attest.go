@@ -63,6 +63,13 @@ func (a Attester) AcknowledgeExceptions(realRepo, repo, assumeYes string) bool {
 	var accepted []string
 	for _, line := range a.Scan(realRepo, af.Name()) {
 		f := bashcompat.ReadTab(line, 5)
+		if f[0] == "error" && deviation.Fixed(deviation.VetScanFailureRefused) {
+			os.Remove(af.Name())
+			a.errln(fmt.Sprintf("ERROR: %s records secret exceptions (%s), but they could not be", repo, config.RepoIgnoreName),
+				"       scanned to show what signing would let the agent read: "+f[1],
+				"       No attestation was created.")
+			return false
+		}
 		if f[0] != "accepted" {
 			continue
 		}

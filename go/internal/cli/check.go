@@ -54,6 +54,12 @@ func cmdCheck(c *cmdCtx, args []string) {
 		c.out("Workspace check passed.")
 		return
 	}
+	if err := gate.CheckScanner(); err != nil {
+		c.out("  WARN: %v; 'sandbox run' would refuse to launch (fail closed).", err)
+		c.out("")
+		c.out("Workspace check passed.")
+		return
+	}
 	c.out("  Scanning for unmasked secrets with betterleaks (preview)...")
 	if len(config.LoadRepoAcceptedSecrets(ws)) > 0 {
 		c.warn("accepted_secrets: in %s is no longer honored — run 'sandbox exceptions migrate --repo %s' to move it to %s.",

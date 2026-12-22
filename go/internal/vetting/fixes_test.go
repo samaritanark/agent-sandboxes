@@ -294,3 +294,32 @@ func TestVettingGitKeepsCallerConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestFixVetScanFailureRefused: when the scan that shows a repository's exceptions fails, nothing is
+// signed, on either path (attest in place, or the host's sign with the VM's plan).
+func TestFixVetScanFailureRefused(t *testing.T) {
+	a, _, _, errw := attestFixture(t, "at-clean")
+	bin := t.TempDir()
+	for _, n := range []string{"betterleaks", "jq"} {
+		os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\n"), 0o755)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, ".betterleaksignore"), "a.txt:rule-a:3\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@e", "-c", "commit.gpgsign=false", "commit", "-qm", "c"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	a.Scan = func(string, string) []string { return []string{"error\tscanner broke"} }
+	if !a.AcknowledgeExceptions(repo, repo, "true") {
+		t.Fatal("legacy: a failed scan was ignored")
+	}
+	defer deviation.Force(deviation.VetScanFailureRefused)()
+	if a.AcknowledgeExceptions(repo, repo, "true") || !strings.Contains(errw.String(), "scanner broke") {
+		t.Errorf("fixed: %s", errw.String())
+	}
+	if _, err := a.Prepare(repo, "m", "T <t@e> 1800000000 +0000"); err == nil || !strings.Contains(err.Error(), "scanner broke") {
+		t.Errorf("prepare: %v", err)
+	}
+}

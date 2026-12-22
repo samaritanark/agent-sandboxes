@@ -124,6 +124,14 @@ func SecretGateRepos(d GateDeps, accept, endpointTrusted, acceptUnvetted string,
 			"")
 		return 1, ""
 	}
+	if err := CheckScanner(); err != nil {
+		e("",
+			fmt.Sprintf("ERROR: %v.", err),
+			"       Tier 2/3 launches are gated on its scan, so the launch is",
+			"       refused. Install a supported betterleaks and re-run.",
+			"")
+		return 1, ""
+	}
 	fmt.Fprintln(out, "  Scanning workspace(s) for secrets with betterleaks...")
 
 	var unmasked, gitconfig []string

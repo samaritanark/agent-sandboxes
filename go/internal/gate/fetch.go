@@ -12,6 +12,7 @@ import (
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/bashcompat"
 	"github.com/samaritanark/agent-sandboxes/go/internal/config"
+	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
 )
 
 // FetchEnv is what the config fetch reads beyond config.Env.
@@ -49,6 +50,10 @@ func FetchLeakscanConfig(e config.Env, f FetchEnv, warn func(string), out io.Wri
 	if _, err := exec.LookPath("betterleaks"); err != nil {
 		return
 	}
+	if err := CheckScanner(); err != nil {
+		warn(fmt.Sprintf("leakscan config: not fetching %s: %v.", url, err))
+		return
+	}
 	os.MkdirAll(e.CacheDir, 0o755)
 	cache := e.CacheDir + "/betterleaks.toml"
 	tmpf, err := os.CreateTemp(e.CacheDir, "fetch-")
@@ -72,6 +77,13 @@ func FetchLeakscanConfig(e config.Env, f FetchEnv, warn func(string), out io.Wri
 			warn(fmt.Sprintf("leakscan config: could not fetch %s and there is no cached copy; the secret gate will use its generated config.", url))
 		}
 		return
+	}
+	if deviation.Fixed(deviation.ScannerVersion) {
+		if why := v2OnlyConfig(tmp); why != "" {
+			os.Remove(tmp)
+			warn(fmt.Sprintf("leakscan config: the config fetched from %s is written for betterleaks v2 (%s), which this sandbox release does not support; keeping the previous copy (or the generated config).", url, why))
+			return
+		}
 	}
 	check, err := exec.Command("betterleaks", "config", "check", "--config", tmp).Output()
 	if err != nil {

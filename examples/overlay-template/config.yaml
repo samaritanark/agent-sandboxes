@@ -228,6 +228,10 @@ vetting: advisory
 # copy stands, or the gate falls back to its generated (strict) config and
 # warns; it never skips scanning.
 #
+# The gate supports betterleaks v1. A config written for v2 is not adopted (it
+# is recognised by a minVersion of 2.0.0 or later, or v2-only rule fields), so
+# set minVersion in a v2 config, or publish it at its own URL.
+#
 # Read ONLY from the overlay (supplying the scan config is a loosening
 # authority, like leakscan_inline_allow / leakscan_extra_dep_dirs). Absent ⇒ the
 # gate generates its own config as before. An operator who would rather ship the

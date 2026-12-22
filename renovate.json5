@@ -84,6 +84,13 @@
       allowedVersions: '<4',
     },
     {
+      // betterleaks v2 changed its command line, report, config, and ignore-file
+      // formats, and the secret gate drives v1. Lift this together with the
+      // gate's v2 support (go/internal/gate/scanner.go).
+      matchDepNames: ['betterleaks/betterleaks'],
+      allowedVersions: '<2',
+    },
+    {
       // The isolation stack is security-critical; group its PRs and label them
       // so an operator reviews k3s/Cilium/gVisor bumps deliberately.
       matchFileNames: ['setup/versions.sh'],

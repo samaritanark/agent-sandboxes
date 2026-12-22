@@ -269,6 +269,17 @@ const (
 	// as committed (the agent can read it) rather than hidden, reported without blocking (owner
 	// decision 2026-12-10).
 	CommittedMasks ID = "committed-masks"
+	// ScannerVersion: the gate ran whatever betterleaks was installed. Under v2, whose command line
+	// and report differ, every scan failed with only an exit code to explain it; and v1 passes a
+	// config written for v2 (it ignores what it does not know), so a shared leakscan_config_url
+	// that moved to v2 first changed the scan without a word. A scanner of an unsupported major
+	// version, or of an unreadable one, is now refused by name, and a config meant for v2 is not
+	// used with v1: the previous copy or the generated config is, with a warning.
+	ScannerVersion ID = "scanner-version"
+	// VetScanFailureRefused: vetting shows the signer the findings a repository's exceptions
+	// accept, but ignored a scan that failed, so the attestation was signed without showing any.
+	// A failed scan now refuses it.
+	VetScanFailureRefused ID = "vet-scan-failure-refused"
 )
 
 var (

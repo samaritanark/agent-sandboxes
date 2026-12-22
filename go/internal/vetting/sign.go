@@ -118,6 +118,10 @@ func (a Attester) acceptedExceptions(realRepo, repo string) ([]string, error) {
 	var accepted []string
 	for _, line := range a.Scan(realRepo, af.Name()) {
 		f := strings.SplitN(line, "\t", 5)
+		if len(f) >= 2 && f[0] == "error" {
+			return nil, fmt.Errorf("%s records secret exceptions (%s), but they could not be\n"+
+				"       scanned to show what signing would let the agent read: %s", repo, config.RepoIgnoreName, f[1])
+		}
 		if len(f) >= 4 && f[0] == "accepted" {
 			accepted = append(accepted, f[1]+":"+f[2]+":"+f[3])
 		}
