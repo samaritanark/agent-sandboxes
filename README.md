@@ -9,8 +9,9 @@
   <b>Sandboxed execution environment for AI coding agents</b>
 </p>
 
-Works with Claude Code, OpenAI Codex CLI, and OpenCode. GitHub Copilot CLI and the
-xAI Grok CLI are not yet available in v3.
+Works with Claude Code, OpenAI Codex CLI, OpenCode, GitHub Copilot CLI, and the
+xAI Grok CLI. Copilot and Grok hold their own login instead of a placeholder (see
+[Copilot and Grok](docs/how-to/onboarding-agents.md#copilot-and-grok-not-brokered)).
 
 Each agent session runs in its own Kata Containers microVM (or, if you choose,
 its own gVisor sandbox; see [Kata or gVisor](docs/how-to/runtimes.md)) inside a
@@ -18,14 +19,13 @@ dedicated appliance VM. All of its traffic goes through a per-session gateway th
 enforces a default-deny egress allowlist and holds the agent's credentials:
 the agent sees placeholders, and the gateway puts the real values into
 requests to the hosts they are bound to. Your repositories are copied into
-the VM and synced back through a gate that withholds changes to executable
-configuration. Design intent and operator guidance are in
+the VM and synced back through a gate that holds changes to configuration known
+to run code by itself (git hooks, editor and agent settings) for your review. Design intent and operator guidance are in
 [PRINCIPLES.md](PRINCIPLES.md).
 
-> **v3 is in development on the `v3` branch.** Install it from a locally
-> built image (`sandbox install --dev-image`); signed release images and
-> `sandbox upgrade` are not built yet. Coming from v2? See
-> [Upgrading from v2](docs/how-to/upgrading-from-v2.md).
+> **Coming from v2?** v3 is a new program with a VM of its own. On macOS and
+> Linux, v2's `sandbox upgrade` takes you to it; read
+> [Upgrading from v2](docs/how-to/upgrading-from-v2.md) first.
 
 ## When to use this
 
@@ -33,7 +33,7 @@ Use this sandbox when you want an AI agent to run shell commands, edit
 files, and reach the network on your behalf, **and you don't fully trust
 what it might do**. The agent can only reach the domains its tier allows,
 never sees your `~/.ssh/`, `~/.aws/`, or `~/.kube/`, never holds your
-login tokens, and anything it breaks stays inside a sandbox you can stop
+login tokens (Copilot and Grok excepted, above), and anything it breaks stays inside a sandbox you can stop
 with `sandbox stop`.
 
 You probably **don't** need this if you're just chatting with an LLM
@@ -53,16 +53,13 @@ macOS 15+ on Apple M3 or later, Linux with KVM, and Windows 11 Pro or Enterprise
 The full walkthrough is [Your first session](docs/tutorials/first-session.md);
 installing is covered in [Installing](docs/how-to/installing.md).
 
-Coming from v2? `bin/sandbox` in this checkout is still v2's bash script, and v2's
-setup put it on your PATH: read [Upgrading from v2](docs/how-to/upgrading-from-v2.md)
-first.
-
 ```bash
-# 1. Build the host binary (Go 1.27) into a directory early on your PATH.
-(cd go && go build -o ~/bin/sandbox ./cmd/sandbox)
+# 1. Put the sandbox program for your platform on your PATH: download it from
+#    https://github.com/samaritanark/agent-sandboxes/releases and check it
+#    (docs/how-to/installing.md has the commands).
 
-# 2. Install the appliance VM from a locally built image.
-sandbox install --dev-image ~/sandbox-appliance.raw
+# 2. Create the sandbox VM. This downloads the signed image of the same version.
+sandbox install
 
 # 3. Check it.
 sandbox doctor
@@ -88,7 +85,7 @@ sandbox resume ses-20261126-143022-a7b3
 |------|----------------------------|----------------------------------------------------|
 | 1    | optional `--repo`          | none; history is kept for the session only         |
 | 2    | `--repo` (repeatable)      | each must be a git repository                      |
-| 3    | `--repo` (repeatable)      | `--repo` and `--infra-token` (with `--infra-endpoint`) |
+| 3    | `--repo` (repeatable)      | `--repo`, and `--infra-kubeconfig` or `--infra-token` |
 
 Each tier widens the egress allowlist. Conversation history is kept per agent,
 tier, and repository from tier 2 up. Full per-tier domain lists and the agent

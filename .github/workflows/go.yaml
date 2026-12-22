@@ -92,6 +92,9 @@ jobs:
     # GitHub counts the wait for a hosted runner against this limit, and macOS runners can take
     # longer than 15 minutes to arrive (2026-12-09: three macOS jobs cancelled with no runner ever
     # assigned). The job itself takes about 3 minutes, so 45 still stops a hung test.
+    # GitHub also gives up by itself after about 15 minutes without a runner, which cancels the job
+    # with no step run (often, in December 2026). So the macOS job must never be a required status
+    # check: when it is cancelled, re-run it, or run its steps on a Mac.
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
     steps:
       - name: Checkout

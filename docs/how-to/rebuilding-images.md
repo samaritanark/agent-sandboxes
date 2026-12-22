@@ -44,7 +44,7 @@ disk.
 Edit `docker/Dockerfile.<agent>` (or `Dockerfile.base`), then rebuild the image
 and install it into the VM: the Dockerfiles `rebuild` uses are the ones in the
 appliance image (`/usr/lib/sandbox/docker`), so a change needs a new appliance
-image ([Installing](installing.md#3-build-the-appliance-image)).
+image ([Installing](installing.md#the-appliance-image)).
 
 Corporate CA certificates are no longer built into the images, as v2 did from
 `config/extra-ca-certs/`: v3 gives every session the trust bundle at run time,

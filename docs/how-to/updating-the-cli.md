@@ -82,7 +82,7 @@ first). With `--driver lima` the VM has no state disk, so replacing it is the on
 ## Development builds
 
 Building both yourself still works: build the host binary (`cd go && go build -o ~/bin/sandbox
-./cmd/sandbox`) and an image ([Installing](installing.md#3-build-the-appliance-image)), then
+./cmd/sandbox`) and an image ([Installing](installing.md#the-appliance-image)), then
 `sandbox upgrade --image ~/sandbox-appliance.raw`. A development host binary has no release
 version, so `sandbox upgrade` without `--image` or `--image-ref` says to pass one.
 

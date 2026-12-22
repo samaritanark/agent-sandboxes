@@ -2,9 +2,9 @@
 
 [← Documentation](../index.md)
 
-This walks macOS and Linux users from a clean checkout through Tier 1, 2, and 3
-sessions with Claude Code. Windows is not available in v3 yet. Coming from v2?
-Read [Upgrading from v2](../how-to/upgrading-from-v2.md) as well.
+This walks macOS and Linux users from nothing installed through Tier 1, 2, and 3
+sessions with Claude Code. On Windows, install as [Windows](../how-to/platforms/windows.md)
+describes and join at step 2. Coming from v2? Read [Upgrading from v2](../how-to/upgrading-from-v2.md) as well.
 
 > **Behind a TLS-intercepting proxy (Zscaler, Netskope, etc.)?** Run
 > `sandbox setup-proxy-cert` before you install. See [Corporate TLS-intercept
@@ -12,17 +12,20 @@ Read [Upgrading from v2](../how-to/upgrading-from-v2.md) as well.
 
 ## 1. Install
 
-Build the host binary, build an appliance image, and install it. The details
-are in [Installing](../how-to/installing.md) (coming from v2, first see
-[Upgrading from v2](../how-to/upgrading-from-v2.md): the checkout's `bin/sandbox`
-is v2's script); in short:
+On a Mac, install vfkit first (`brew install vfkit`); on Linux, qemu. Then
+download the `sandbox` program and create the VM:
 
 ```bash
-(cd go && go build -o ~/bin/sandbox ./cmd/sandbox)
-image/build-in-lima.sh <lima-vm> 3.0.0-dev.1 ~/sandbox-appliance.raw   # macOS
-sudo image/build.sh 3.0.0-dev.1                                        # or on Linux
-sandbox install --dev-image ~/sandbox-appliance.raw
+v=3.0.0; p=darwin-arm64      # the release, and darwin-arm64, linux-amd64, or linux-arm64
+u=https://github.com/samaritanark/agent-sandboxes/releases/download/v$v
+curl -fLO "$u/sandbox-$v-$p" -fLO "$u/sandbox-$v-checksums.txt"
+shasum -a 256 --check --ignore-missing "sandbox-$v-checksums.txt"     # must say OK
+mkdir -p ~/bin && install -m 755 "sandbox-$v-$p" ~/bin/sandbox        # any directory on your PATH
+sandbox install                                                       # downloads the signed image
 ```
+
+[Installing](../how-to/installing.md) has the requirements, the options, and how
+to check the program's signature.
 
 ## 2. Check it
 
@@ -51,7 +54,7 @@ sandbox onboard --agent claude # paste the token
 
 The token goes into the sandbox VM's credential broker. The agent only ever
 sees a placeholder. See [Signing agents in](../how-to/onboarding-agents.md),
-which also covers Codex and OpenCode.
+which also covers the other agents.
 
 ## 5. Launch a Tier 1 session
 

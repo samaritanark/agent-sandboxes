@@ -2,7 +2,7 @@
 
 Sandboxed execution environment for AI coding agents. Start with the
 [README](../README.md) for what this is and a quick start; the pages below go
-deeper. These pages describe v3 (the `v3` branch): agents in Kata microVMs (or gVisor
+deeper. These pages describe v3: agents in Kata microVMs (or gVisor
 sandboxes, your choice per session) inside an appliance VM, with a credential
 broker and a per-session gateway.
 
@@ -19,7 +19,7 @@ the operator.
 
 - [Install the sandbox VM](how-to/installing.md)
 - [Upgrade from v2](how-to/upgrading-from-v2.md)
-- [Sign agents in (Claude Code, Codex, OpenCode)](how-to/onboarding-agents.md)
+- [Sign agents in (Claude Code, Codex, OpenCode, Copilot, Grok)](how-to/onboarding-agents.md)
 - [Persistent extra domains & personal block list](how-to/persistent-domains.md)
 - [Egress (L7) rules](how-to/egress-rules.md)
 - [Profiles and team overlays](how-to/profiles-and-overlays.md)

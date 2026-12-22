@@ -10,8 +10,7 @@ later.
 
 **Linux**: arm64 or x86_64, `qemu-system-<arch>` for the default driver, and
 `/dev/kvm` with nested virtualization enabled; your user must be in the `kvm`
-group. `--driver lima` needs Lima instead. Only the arm64 image has been tested
-end to end so far (the qemu driver, a gVisor session, and the sync, on an arm64 Linux host). Your
+group. `--driver lima` needs Lima instead. Your
 home directory and the repositories you launch must not be in the VM's own system directories
 (`/var`, `/usr`, `/etc`, `/tmp`, ...): the VM mirrors their paths. Homes in `/var/home/<user>`
 (Fedora Atomic and its kin) are the exception and work.
@@ -25,7 +24,7 @@ far. See [Windows](../how-to/platforms/windows.md).
 containerd, buildkit, Envoy, betterleaks) is in the appliance image; nothing is
 installed on the host besides the `sandbox` binary.
 
-**Building**: Go 1.27 for the host binary. The appliance image is built on
+**Building it yourself** (not needed for a release): Go 1.27 for the host binary. The appliance image is built on
 Linux as root with mkosi v27.1 and the tools in
 [image/README.md](../../image/README.md); on a Mac, build it in a Linux Lima VM
 with `image/build-in-lima.sh`.

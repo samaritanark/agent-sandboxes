@@ -56,5 +56,6 @@ install it with `sandbox install --dev-image`; see [Installing](installing.md).
 
 ## v2's tests
 
-`tests/` holds v2's bash test suite (cluster tests need v2's k3s install). It stays with the frozen
-bash until the bash is removed at the v3 release.
+`tests/` holds v2's bash test suite (cluster tests need v2's k3s install). It stays as long as the
+frozen bash does, which is what the Go port is compared with. `tests/test-v3-handover.sh` covers
+what `bin/sandbox` still does for v3: taking a v2 install to it.

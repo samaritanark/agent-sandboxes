@@ -11,7 +11,7 @@ what you redo, and how to remove v2 when you're done with it.
 
 ## With `sandbox upgrade`
 
-On macOS and Linux, v2's own upgrade takes you to v3 once it is released:
+On macOS and Linux, v2's own upgrade takes you to v3:
 
 ```bash
 sandbox upgrade        # v2: moves your checkout to the latest release, now v3
@@ -31,16 +31,16 @@ runs v2 from the same checkout (for example `SANDBOX_V2=1 sandbox stop <SESSION_
 back to it. On Windows, v3 runs on Windows itself and not in WSL, so there the upgrade only tells
 you what to download.
 
-The next section is for trying v3 from its source before that.
+The next section is for installing v3 beside a v2 checkout without that, or from source.
 
 ## Or: make `sandbox` the v3 command yourself
 
 v2's setup put your checkout's `bin/` directory on your PATH (for example a line
 like `export PATH="$HOME/code/agent-sandboxes/bin:$PATH"` in `~/.zshenv` or
-`~/.bashrc`), so `sandbox` runs `bin/sandbox`. **That file is v2's bash script,
-even on the v3 branch**: it stays in the repository as the reference the Go port
-is tested against until v3 is released. v3's `sandbox` is the Go host binary,
-which you build:
+`~/.bashrc`), so `sandbox` runs `bin/sandbox`. **That file is still v2's bash script**: it
+stays in the repository as the reference the Go port is tested against, and to
+hand a v2 install over (above). v3's `sandbox` is the Go host binary,
+which you download ([Installing](installing.md#2-get-the-host-binary)) or build:
 
 ```bash
 cd go                                         # in your checkout
@@ -57,7 +57,7 @@ as `sandbox` while you try v3, build v3 under another name instead
 (`go build -o ~/bin/sandbox3 ./cmd/sandbox`) and use that name in the commands
 below.
 
-The binary is built from your checkout: rebuild it after you pull, and install
+A binary you built comes from your checkout: rebuild it after you pull, and install
 an image built from the same commit (a mismatched pair is refused when they
 connect). Then install v3 as [Installing](installing.md) describes; the
 install carries your v2 state over (below).
@@ -191,7 +191,7 @@ your PATH, so nothing runs v2's script by accident.
 
 ## What changes
 
-- `sandbox install` creates the VM from an image (`--dev-image` for now) instead
+- `sandbox install` creates the VM from a signed image instead
   of running `setup.sh`; `sandbox status` reports the VM (`sandbox vm status`);
   `sandbox doctor` checks it.
 - `sandbox onboard` signs agents in through the broker (above).
@@ -200,8 +200,9 @@ your PATH, so nothing runs v2's script by accident.
 - `sandbox flows` reads the gateway's request log instead of Hubble.
 - `sandbox sync review` shows workspace changes the sync withheld.
 - Removed: `configure-network` (the VM follows the host's networking).
-  Not built yet: upgrading from published releases, renewing an exec plugin's credential after you detach,
+  Not built yet: renewing an exec plugin's credential after you detach,
   resuming a stopped tier 3 session, brokering Copilot's and Grok's logins
-  (they sign in in the session, as in v2), and Windows.
+  (they sign in in the session, as in v2). On Windows v3 is new and lightly tested; see
+  [Windows](platforms/windows.md).
 
 The [CLI reference](../reference/cli.md) has the full list.

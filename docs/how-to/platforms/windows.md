@@ -29,18 +29,21 @@ agents (the spike explains why), though WSL is a convenient place to build the i
 
 ## Install
 
-1. Build the host binary (Go 1.27): `cd go` then `go build -o %USERPROFILE%\bin\sandbox.exe
-   .\cmd\sandbox`, and put that directory on your PATH.
-2. Build an **amd64** appliance image on Linux (see [Installing](../installing.md)). WSL2 Ubuntu
-   24.04 works as the build machine: install mkosi v27.1 in `/opt/mkosi` and Go in
-   `/usr/local/go` as `image/README.md` describes, copy the repository's tracked files in, and
-   run `sudo image/build.sh 3.0.0-dev.N`.
-3. From an administrator terminal:
+1. Download `sandbox-X.Y.Z-windows-amd64.exe` from the
+   [releases](https://github.com/samaritanark/agent-sandboxes/releases), compare
+   `Get-FileHash` on it with the release's checksums file, and save it as `sandbox.exe` in a
+   directory on your PATH (for example `%USERPROFILE%\bin`). It carries a Sigstore signature,
+   not a Windows one, so SmartScreen may warn about it.
+2. From an administrator terminal:
 
    ```powershell
-   sandbox install --dev-image C:\path\to\sandbox-appliance.raw --vm-cpus 4 --vm-memory 8
+   sandbox install --vm-cpus 4 --vm-memory 8
    sandbox doctor
    ```
+
+To build both yourself instead: `go build -o %USERPROFILE%\bin\sandbox.exe .\cmd\sandbox` in
+`go`, and an **amd64** image on Linux ([Installing](../installing.md#the-appliance-image); WSL2
+Ubuntu 24.04 works), installed with `--dev-image C:\path\to\sandbox-appliance.raw`.
 
 `install` converts the raw image to VHDX itself (no qemu-img), creates the Hyper-V VM
 `sandbox-<id>` with its system, state, and seed disks in `%USERPROFILE%\.sandbox\vm\hyperv`, and

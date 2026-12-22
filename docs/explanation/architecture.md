@@ -142,8 +142,9 @@ only for the session.
 The appliance image carries Kata, gVisor, containerd, Envoy, betterleaks, and the Go
 binaries, built from pinned, checksummed inputs (`image/artifacts.lock`,
 `image/packages.*.lock`). Agent images are built in the VM with
-`sandbox rebuild` and run by digest. Releasing signed images, and
-`sandbox upgrade` to move between them, are not built yet.
+`sandbox rebuild` and run by digest. Each release publishes the appliance image
+signed, and `sandbox install` and `sandbox upgrade` check the signature before
+they use one; see [Updating](../how-to/updating-the-cli.md).
 
 ## What v2 had that v3 does not
 
