@@ -124,7 +124,12 @@ func (a Attester) AttestRepo(repo, msg, assumeYes string) int {
 		return 1
 	}
 	if a.RequireCleanWorktree() == "true" {
-		if st, _ := vgit(real, "status", "--porcelain"); trimNL(st) != "" {
+		dirty, err := dirtyTree(real)
+		if err != nil {
+			a.errln("ERROR: cannot tell whether " + repo + " has uncommitted changes: " + err.Error())
+			return 1
+		}
+		if dirty {
 			a.errln("ERROR: "+repo+" has a dirty working tree and vetting_require_clean_worktree",
 				"       is set. Commit, stash (git stash -u), or remove the changes first —",
 				"       the attestation must describe exactly the reviewed tree.")

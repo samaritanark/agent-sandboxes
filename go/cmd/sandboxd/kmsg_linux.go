@@ -29,7 +29,8 @@ func followDrops(ctx context.Context, d *daemon.Daemon) error {
 	for {
 		n, err := f.Read(buf) // one record per read
 		if errors.Is(err, syscall.EPIPE) {
-			continue // records were overwritten before we read them
+			d.MissedDrops() // records were overwritten before we read them
+			continue
 		}
 		if err != nil {
 			if ctx.Err() != nil {

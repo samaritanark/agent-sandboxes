@@ -286,8 +286,11 @@ func (a *app) proxy(args []string) int {
 		if a.warned > 0 {
 			extra = append(extra, fmt.Sprintf("%s=%d", HostWarningsEnv, a.warned))
 		}
-		if len(prep.endpoints) > 0 || len(prep.pump) > 0 {
-			id := a.newSessionID()
+		if prep.session != "" || len(prep.endpoints) > 0 {
+			id := prep.session
+			if id == "" {
+				id = a.newSessionID()
+			}
 			extra = append(extra, SessionIDEnv+"="+id)
 			extra = append(extra, a.declareEndpoints(id, prep.endpoints)...)
 			if len(prep.pump) > 0 {

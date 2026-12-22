@@ -280,6 +280,28 @@ const (
 	// accept, but ignored a scan that failed, so the attestation was signed without showing any.
 	// A failed scan now refuses it.
 	VetScanFailureRefused ID = "vet-scan-failure-refused"
+	// ScanConfigEscaped: a dependency directory's name went into the generated scanner config as it
+	// was, so a name with a quote ended the config's string there and could add patterns of its own.
+	// Quotes are now escaped, and a name with a control character or invalid UTF-8 is not excluded.
+	// .git/info/exclude no longer adds to what counts as ignored.
+	ScanConfigEscaped ID = "scan-config-escaped"
+	// ScanFailsClosed: a repository path that does not resolve, a scanner exit of 1 with no findings
+	// (a partial scan), and (in both modes) a config that could not be written whole all read as a clean scan; and an
+	// ignore-file fingerprint written with backslashes passed the check for non-relative ones.
+	ScanFailsClosed ID = "scan-fails-closed"
+	// AttestedContent: a vetted repo's tag was looked up by its short name, its own name and target
+	// were not compared with the ref, the egress domains were read from HEAD instead of the attested
+	// commit, and what they and the exceptions say was whatever the workspace's .git showed for it
+	// (replace refs, grafts, altered objects). They are now read from the commit the signed tag
+	// names, each object hashed again (vetting/attested.go).
+	AttestedContent ID = "attested-content"
+	// CleanTreeChecked: vetting_require_clean_worktree took a failing git status for a clean tree,
+	// and believed the workspace's index and configuration. The files are now compared themselves.
+	CleanTreeChecked ID = "clean-tree-checked"
+	// ScanNestedGitConfigs: of the git configurations in a repository the gate scanned only
+	// .git/config; a credential in a submodule's (.git/modules/<name>/config), a worktree's, or a
+	// nested repository's reached the agent unreported. They are all scanned now.
+	ScanNestedGitConfigs ID = "scan-nested-git-configs"
 )
 
 var (

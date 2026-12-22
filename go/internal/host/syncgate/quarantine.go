@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -197,13 +198,13 @@ func GitRefCommand(h Held, data []byte) (string, bool) {
 		return "", false
 	}
 	if h.Op == "delete" {
-		return "git -C " + shellQuote(h.Repo) + " update-ref -d " + ref, true
+		return "git -C " + shellQuote(h.Repo) + " update-ref -d " + shellQuote(ref), true
 	}
 	id := strings.TrimSpace(string(data))
 	if !isHex(id, 40) && !isHex(id, 64) {
 		return "", false
 	}
-	return "git -C " + shellQuote(h.Repo) + " update-ref " + ref + " " + id, true
+	return "git -C " + shellQuote(h.Repo) + " update-ref " + shellQuote(ref) + " " + id, true
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -238,8 +239,8 @@ func (a *Applier) ApplyApproved(c Change) error {
 		}
 	}
 	if c.Op == OpSymlink {
-		resolved := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Dir(c.Path), c.Target)))
-		if filepath.IsAbs(c.Target) || resolved == ".." || strings.HasPrefix(resolved, "../") {
+		resolved := path.Clean(path.Join(path.Dir(c.Path), c.Target))
+		if c.Target != path.Clean(c.Target) && c.Target != path.Clean(c.Target)+"/" || filepath.IsAbs(c.Target) || path.IsAbs(c.Target) || resolved == ".." || strings.HasPrefix(resolved, "../") {
 			return errors.New("symlink resolves outside the repository")
 		}
 	}

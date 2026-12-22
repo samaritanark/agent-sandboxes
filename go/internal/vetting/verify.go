@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
 )
 
 var filterNameRe = regexp.MustCompile(`^filter\.(.*)\.[^.]+$`)
@@ -17,6 +19,10 @@ var filterNameRe = regexp.MustCompile(`^filter\.(.*)\.[^.]+$`)
 // gitCmd builds a git invocation with environment additions.
 func gitCmd(env []string, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
+	if deviation.Fixed(deviation.AttestedContent) {
+		// the repository's own ways of showing one object as another
+		env = append([]string{"GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE=/dev/null"}, env...)
+	}
 	cmd.Env = append(os.Environ(), env...)
 	return cmd
 }
@@ -68,6 +74,9 @@ func VettingGit(repo string, args ...string) *exec.Cmd {
 	}
 	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n))
 	full := append([]string{"-C", repo, "-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null"}, args...)
+	if deviation.Fixed(deviation.AttestedContent) {
+		full = append([]string{"-c", "core.commitGraph=false"}, full...)
+	}
 	return gitCmd(env, full...)
 }
 
@@ -110,6 +119,12 @@ func TrustedGit() string {
 // and verified in a scratch repository with TrustedGit, so the git that runs the verifier with the
 // trust root never reads the workspace's config.
 func VerifyTag(repo, tag, trustRoot, format string) (signer string, ok bool) {
+	signer, _, ok = verifyTag(repo, tag, trustRoot, format)
+	return signer, ok
+}
+
+// verifyTag is VerifyTag, with the tag object the signature was checked on.
+func verifyTag(repo, tag, trustRoot, format string) (signer string, raw []byte, ok bool) {
 	falseBin := commandV("false")
 	if falseBin == "" {
 		falseBin = "/bin/false"
@@ -122,14 +137,14 @@ func VerifyTag(repo, tag, trustRoot, format string) (signer string, ok bool) {
 	if gpgBin == "" {
 		gpgBin = falseBin
 	}
-	scratch, ok := tagScratch(repo, tag)
+	scratch, raw, ok := tagScratch(repo, tag)
 	if !ok {
-		return "", false
+		return "", nil, false
 	}
 	defer os.RemoveAll(scratch)
 	emptyGnupg, err := os.MkdirTemp(os.TempDir(), "sandbox-vet-gnupg-")
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
 	defer os.RemoveAll(emptyGnupg)
 	os.Chmod(emptyGnupg, 0o700)
@@ -152,18 +167,18 @@ func VerifyTag(repo, tag, trustRoot, format string) (signer string, ok bool) {
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf // 2>&1
 	if err := cmd.Run(); err != nil {
-		return "", false
+		return "", nil, false
 	}
-	return trimNL(ExtractSigner(buf.String(), format)), true
+	return trimNL(ExtractSigner(buf.String(), format)), raw, true
 }
 
 // tagScratch is a new bare repository, in the workspace's object format, holding only the
 // workspace's tag object under its name. A name that is not an annotated tag yields none.
-func tagScratch(repo, tag string) (string, bool) {
+func tagScratch(repo, tag string) (string, []byte, bool) {
 	cat := VettingGit(repo, "cat-file", "tag", "refs/tags/"+tag)
 	raw, err := cat.Output()
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
 	objFormat := "sha1"
 	if f, ok := vgit(repo, "rev-parse", "--show-object-format"); ok && trimNL(f) != "" {
@@ -171,7 +186,7 @@ func tagScratch(repo, tag string) (string, bool) {
 	}
 	dir, err := os.MkdirTemp(os.TempDir(), "sandbox-vet-tag-")
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
 	git := func(stdin []byte, args ...string) (string, bool) {
 		cmd := exec.Command(TrustedGit(), append([]string{"-C", dir}, args...)...)
@@ -184,12 +199,12 @@ func tagScratch(repo, tag string) (string, bool) {
 	if _, ok := git(nil, "init", "-q", "--bare", "--object-format="+objFormat); ok {
 		if oid, ok := git(raw, "hash-object", "-t", "tag", "-w", "--stdin"); ok {
 			if _, ok := git(nil, "update-ref", "refs/tags/"+tag, oid); ok {
-				return dir, true
+				return dir, raw, true
 			}
 		}
 	}
 	os.RemoveAll(dir)
-	return "", false
+	return "", nil, false
 }
 
 var allDigits = regexp.MustCompile(`^[0-9]+$`)
@@ -197,32 +212,48 @@ var allDigits = regexp.MustCompile(`^[0-9]+$`)
 // StatusRepo is vetting_status_repo: classify a workspace's vetting state as the one TSV line
 // the gate consumes. It never fails; the line carries the status.
 func (c Ctx) StatusRepo(repo string) string {
+	line, _ := c.status(repo)
+	return line
+}
+
+// status is StatusRepo and, for a vetted repo, the commit the verified tag names (AttestedContent;
+// "" in legacy mode).
+func (c Ctx) status(repo string) (line, commit string) {
+	fixed := deviation.Fixed(deviation.AttestedContent)
 	realRepo, err := physicalDir(repo)
 	if err != nil {
-		return fmt.Sprintf("error\tcannot access %s", repo)
+		return fmt.Sprintf("error\tcannot access %s", repo), ""
 	}
 	if _, ok := vgit(realRepo, "rev-parse", "--git-dir"); !ok {
-		return fmt.Sprintf("not-git\t%s is not a git repository", repo)
+		return fmt.Sprintf("not-git\t%s is not a git repository", repo), ""
 	}
 	headOut, ok := vgit(realRepo, "rev-parse", "HEAD")
 	if !ok {
-		return fmt.Sprintf("error\t%s has no commits yet (empty repository) — make an initial commit, then attest with: sandbox vet --repo %s", repo, repo)
+		return fmt.Sprintf("error\t%s has no commits yet (empty repository) — make an initial commit, then attest with: sandbox vet --repo %s", repo, repo), ""
 	}
 	head := trimNL(headOut)
 
 	if c.RequireCleanWorktree() == "true" {
-		if st, _ := vgit(realRepo, "status", "--porcelain"); trimNL(st) != "" {
-			return "dirty\t" + head
+		dirty, err := dirtyTree(realRepo)
+		if err != nil {
+			return fmt.Sprintf("error\tcannot tell whether %s has uncommitted changes, which vetting_require_clean_worktree needs: %v", repo, err), ""
+		}
+		if dirty {
+			return "dirty\t" + head, ""
 		}
 	}
 
 	format := c.TrustFormat()
 	roots := c.TrustRoots()
 	if len(roots) == 0 {
-		return fmt.Sprintf("error\tno trust root found (%s; none shipped by the overlay)", c.TrustRoot())
+		return fmt.Sprintf("error\tno trust root found (%s; none shipped by the overlay)", c.TrustRoot()), ""
 	}
 
-	tagsOut, _ := vgit(realRepo, "tag", "--list", c.TagPrefix+"*")
+	list := []string{"tag", "--list", c.TagPrefix + "*"}
+	if fixed { // whatever the copy's config says of columns
+		list = []string{"tag", "--no-column", "--format=%(refname:strip=2)", "--list", c.TagPrefix + "*"}
+	}
+	tagsOut, _ := vgit(realRepo, list...)
 	var allTags []string
 	if tagsOut != "" {
 		allTags = strings.Split(strings.TrimSuffix(tagsOut, "\n"), "\n")
@@ -230,21 +261,29 @@ func (c Ctx) StatusRepo(repo string) string {
 	type ranked struct {
 		behind string
 		tag    string
+		commit string // what behind was counted from (AttestedContent)
 	}
 	var rk []ranked
 	for _, t := range allTags {
 		if t == "" {
 			continue
 		}
-		if _, ok := vgit(realRepo, "merge-base", "--is-ancestor", t, "HEAD"); !ok {
+		name := t
+		if fixed { // the short name could be another ref's (.git/<name> comes first)
+			id, ok := vgit(realRepo, "rev-parse", "--verify", "-q", "refs/tags/"+t+"^{commit}")
+			if name = trimNL(id); !ok || !oidRE.MatchString(name) {
+				continue
+			}
+		}
+		if _, ok := vgit(realRepo, "merge-base", "--is-ancestor", name, "HEAD"); !ok {
 			continue
 		}
-		b, _ := vgit(realRepo, "rev-list", "--count", t+"..HEAD")
+		b, _ := vgit(realRepo, "rev-list", "--count", name+"..HEAD")
 		b = trimNL(b)
 		if !allDigits.MatchString(b) {
 			continue
 		}
-		rk = append(rk, ranked{b, t})
+		rk = append(rk, ranked{b, t, name})
 	}
 
 	if len(rk) == 0 {
@@ -264,7 +303,7 @@ func (c Ctx) StatusRepo(repo string) string {
 		} else {
 			reason = fmt.Sprintf("%d %s* tag(s) present but none is an ancestor of HEAD (an older checkout or a divergent branch?) — check out the vetted commit, or attest this HEAD", ntags, c.TagPrefix)
 		}
-		return fmt.Sprintf("unvetted\t%s\t%s", head, reason)
+		return fmt.Sprintf("unvetted\t%s\t%s", head, reason), ""
 	}
 
 	// sort -n -k1,1: numeric on the distance, ties broken by the whole line (byte order here).
@@ -281,8 +320,17 @@ func (c Ctx) StatusRepo(repo string) string {
 			if root == "" {
 				continue
 			}
-			if signer, ok := VerifyTag(realRepo, e.tag, root, format); ok {
-				td, _ := vgit(realRepo, "for-each-ref", "--format=%(creatordate:unix)", "refs/tags/"+e.tag)
+			if signer, raw, ok := verifyTag(realRepo, e.tag, root, format); ok {
+				var td string
+				if fixed {
+					var ok bool
+					if commit, td, ok = tagNames(raw, e.tag); !ok || commit != e.commit || reaches(realRepo, commit, head) != nil {
+						commit = ""
+						continue
+					}
+				} else {
+					td, _ = vgit(realRepo, "for-each-ref", "--format=%(creatordate:unix)", "refs/tags/"+e.tag)
+				}
 				td = trimNL(td)
 				if !allDigits.MatchString(td) {
 					td = ""
@@ -290,11 +338,26 @@ func (c Ctx) StatusRepo(repo string) string {
 				if signer == "" {
 					signer = "unknown"
 				}
-				return fmt.Sprintf("vetted\t%s\t%s\t%s\t%s\t%s", head, e.tag, signer, e.behind, td)
+				return fmt.Sprintf("vetted\t%s\t%s\t%s\t%s\t%s", head, e.tag, signer, e.behind, td), commit
 			}
 		}
 	}
-	return fmt.Sprintf("unvetted\t%s\t%d reachable tag(s) but none verified against the trust root", head, len(rk))
+	return fmt.Sprintf("unvetted\t%s\t%d reachable tag(s) but none verified against the trust root", head, len(rk)), ""
+}
+
+// dirtyTree is whether repo has uncommitted changes. The bash read git status, and took its failure
+// for a clean tree.
+func dirtyTree(repo string) (bool, error) {
+	if !deviation.Fixed(deviation.CleanTreeChecked) {
+		st, _ := vgit(repo, "status", "--porcelain")
+		return trimNL(st) != "", nil
+	}
+	head, err := headCommit(repo)
+	if err != nil {
+		return false, err
+	}
+	clean, err := cleanTree(repo, head)
+	return !clean, err
 }
 
 // physicalDir is `cd "$repo" && pwd -P`.

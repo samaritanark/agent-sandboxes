@@ -9,11 +9,15 @@ import (
 	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
 	"github.com/samaritanark/agent-sandboxes/go/internal/gitindex"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/bashcompat"
 	"github.com/samaritanark/agent-sandboxes/go/internal/config"
@@ -174,7 +178,12 @@ func LeakscanConfig(e config.Env, repo string) string {
 			}
 		}
 	}
-	lsArgs := []string{"-C", repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"}
+	safe := deviation.Fixed(deviation.ScanConfigEscaped)
+	standard := "--exclude-standard"
+	if safe {
+		standard = "--exclude-per-directory=.gitignore"
+	}
+	lsArgs := []string{"-C", repo, "ls-files", "--others", "--ignored", standard, "--directory"}
 	sep := "\n"
 	if deviation.Fixed(deviation.RawPathNames) {
 		// NUL-delimited output is not C-quoted, so non-ASCII directory names match the list.
@@ -194,6 +203,9 @@ func LeakscanConfig(e config.Env, repo string) string {
 		if !isDepDir(base, dep) {
 			continue
 		}
+		if safe && (!utf8.ValidString(d) || strings.ContainsFunc(d, unicode.IsControl)) {
+			continue // scanned, then: the config cannot say it
+		}
 		paths = append(paths, "(^|/)"+LeakscanRegexEscape(d)+"(/|$)")
 	}
 	if len(paths) == 0 {
@@ -201,6 +213,9 @@ func LeakscanConfig(e config.Env, repo string) string {
 	}
 	b.WriteString("[allowlist]\npaths = [\n")
 	for _, p := range paths {
+		if safe {
+			p = strings.ReplaceAll(p, "'", `\x27`) // the workspace names these: no name may end the string
+		}
 		fmt.Fprintf(&b, "  '''%s''',\n", p)
 	}
 	b.WriteString("]\n")
@@ -238,11 +253,34 @@ func betterleaksRun(e config.Env, target, report, cfgPath, ignore, honorInline s
 	}
 	if rc == 1 {
 		b, _ := os.ReadFile(report)
-		if reportIsArray(b) {
+		if reportIsArray(b) && !(deviation.Fixed(deviation.ScanFailsClosed) && reportIsEmpty(b)) {
 			return true, rc
 		}
 	}
 	return false, rc
+}
+
+// reportIsEmpty is whether the report is [] (what a scan that failed part way writes with exit 1).
+func reportIsEmpty(b []byte) bool {
+	var v []json.RawMessage
+	return json.Unmarshal(b, &v) == nil && len(v) == 0
+}
+
+// writeConfig writes the generated config for repo to a new file.
+func writeConfig(e config.Env, repo, pattern string) (string, error) {
+	f, err := os.CreateTemp(e.TmpDir, pattern)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(LeakscanConfig(e, repo))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // reportIsArray is `jq -e 'type == "array"'`: every value parses, and the last one is an array.
@@ -391,6 +429,9 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 		realRepo, err = filepath.Abs(realRepo)
 	}
 	if err != nil {
+		if deviation.Fixed(deviation.ScanFailsClosed) {
+			return []string{"error\tcannot read the repository: " + err.Error()}
+		}
 		return nil
 	}
 
@@ -406,8 +447,12 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 		}
 		data, _ := os.ReadFile(p)
 		for _, entry := range config.StripIgnoreFileComments(data) {
+			shown := entry
+			if deviation.Fixed(deviation.ScanFailsClosed) {
+				entry = strings.ReplaceAll(entry, `\`, "/") // as the scanner reads it
+			}
 			if strings.HasPrefix(entry, "/") || strings.HasPrefix(entry, "../") || strings.Contains(entry, "/../") {
-				return []string{fmt.Sprintf("error\t%s carries a non-relative fingerprint (%s) that could silently suppress scan findings; remove it — entries must be repo-relative (relpath:rule:line)", ignf, entry)}
+				return []string{fmt.Sprintf("error\t%s carries a non-relative fingerprint (%s) that could silently suppress scan findings; remove it — entries must be repo-relative (relpath:rule:line)", ignf, shown)}
 			}
 		}
 	}
@@ -419,10 +464,10 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 
 	cfgPath := operatorConfig(e, warn)
 	if cfgPath == "" {
-		f, _ := os.CreateTemp(e.TmpDir, "sandbox-leakcfg-")
-		cfgPath = f.Name()
-		f.WriteString(LeakscanConfig(e, repo))
-		f.Close()
+		var err error
+		if cfgPath, err = writeConfig(e, repo, "sandbox-leakcfg-"); err != nil {
+			return []string{"error\tcannot write the scanner's config: " + err.Error()}
+		}
 		defer os.Remove(cfgPath)
 		if leakscanConfigURL(e) != "" && warn != nil {
 			fmt.Fprintln(warn, "leakscan_config_url is set but no validated cached secret-gate config is available; scanning with the generated fallback. Launch once while online (or run 'sandbox link sync') to fetch it.")
@@ -482,12 +527,22 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 	}
 
 	// .git/config: readable in the pod and unmaskable; inline allow comments never honored.
-	gitcfg := realRepo + "/.git/config"
-	if config.IsFile(gitcfg) {
+	cfgs := []string{".git/config"}
+	if deviation.Fixed(deviation.ScanNestedGitConfigs) {
+		var err error
+		if cfgs, err = gitConfigs(realRepo); err != nil {
+			return append(out, "error\tcannot look for git configurations: "+err.Error())
+		}
+	}
+	for _, rel := range cfgs {
+		gitcfg := realRepo + "/" + rel
+		if !config.IsFile(gitcfg) {
+			continue
+		}
 		os.Truncate(reportPath, 0)
 		ok, rc := betterleaksRun(e, gitcfg, reportPath, cfgPath, ignore, "no")
 		if !ok {
-			return append(out, fmt.Sprintf("error\tbetterleaks scan of .git/config failed (exit %d)", rc))
+			return append(out, fmt.Sprintf("error\tbetterleaks scan of %s failed (exit %d)", rel, rc))
 		}
 		data, _ := os.ReadFile(reportPath)
 		for _, r := range reportRows(data, []string{"File", "RuleID", "StartLine", "Match"}, map[string]bool{"StartLine": true}) {
@@ -495,10 +550,41 @@ func ScanRepoSecrets(e config.Env, repo, acceptFile string, warn io.Writer) []st
 			if f[0] == "" {
 				continue
 			}
-			out = append(out, strings.Join([]string{"gitconfig", ".git/config", f[1], f[2], f[3]}, "\t"))
+			out = append(out, strings.Join([]string{"gitconfig", rel, f[1], f[2], f[3]}, "\t"))
 		}
 	}
 	return out
+}
+
+// gitConfigs lists every git configuration file in repo, which the scan of the tree leaves out:
+// the repository's own, its submodules' and worktrees', and nested repositories'.
+func gitConfigs(repo string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(repo, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(repo, p)
+		rel = filepath.ToSlash(rel)
+		inGit := slices.ContainsFunc(strings.Split(rel, "/"), func(c string) bool { return strings.EqualFold(c, ".git") })
+		if d.IsDir() {
+			switch d.Name() {
+			case "objects", "refs", "logs":
+				if inGit && config.IsFile(filepath.Join(filepath.Dir(p), "HEAD")) {
+					return fs.SkipDir // git's own data, with no configuration in it
+				}
+			}
+			return nil
+		}
+		if inGit && (strings.EqualFold(d.Name(), "config") || strings.EqualFold(d.Name(), "config.worktree")) {
+			if strings.ContainsAny(rel, "\t\n") {
+				return fmt.Errorf("a path with a tab or line break: %q", rel)
+			}
+			out = append(out, rel)
+		}
+		return nil
+	})
+	return out, err
 }
 
 // splitScanLine splits one line of scan_repo_secrets output (class, relpath, rule, line, match).
@@ -542,10 +628,9 @@ func FingerprintsFor(e config.Env, repo, relpath, rule, line string) (fps []stri
 	defer os.Remove(reportPath)
 	cfgPath := operatorConfig(e, nil)
 	if cfgPath == "" {
-		f, _ := os.CreateTemp(e.TmpDir, "sandbox-bl-cfg-")
-		cfgPath = f.Name()
-		f.WriteString(LeakscanConfig(e, repo))
-		f.Close()
+		if cfgPath, err = writeConfig(e, repo, "sandbox-bl-cfg-"); err != nil {
+			return nil, 2
+		}
 		defer os.Remove(cfgPath)
 	}
 	ignore := ignorePath(e)

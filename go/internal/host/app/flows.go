@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/driver"
@@ -46,6 +47,7 @@ func (a *app) flows(args []string) int {
 	}
 	defer f.Close()
 	fmt.Fprintf(a.env.Stdout, "=== Gateway flows for %s ===\n", id)
+	open := map[string][]map[string]any{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -53,10 +55,40 @@ func (a *app) flows(args []string) int {
 		if json.Unmarshal(sc.Bytes(), &r) != nil {
 			continue
 		}
-		fmt.Fprintln(a.env.Stdout, flowLine(r))
+		// one still open, or cut by the session's end, is told by its start alone
+		key := fmt.Sprint(r["start"], r["sni"], r["destination"], r["dependency"], r["authority"], r["method"], r["path"], r["port"])
+		switch r["type"] {
+		case "flow_start", "request_start":
+			if len(open) < maxOpen {
+				open[key] = append(open[key], r)
+				continue
+			}
+			r["decision"] = "opened"
+		default:
+			if n := len(open[key]); n > 1 {
+				open[key] = open[key][1:]
+			} else {
+				delete(open, key)
+			}
+		}
+		fmt.Fprintln(a.env.Stdout, line(flowLine(r)))
+	}
+	var left []string
+	for _, rs := range open {
+		for _, r := range rs {
+			r["decision"] = "opened"
+			left = append(left, flowLine(r))
+		}
+	}
+	sort.Strings(left)
+	for _, l := range left {
+		fmt.Fprintln(a.env.Stdout, line(l))
 	}
 	return 0
 }
+
+// maxOpen bounds the starts held until their ends are read.
+const maxOpen = 100000
 
 // flowLine is one record: time, decision, destination, and for an intercepted request its method,
 // path, status, and deciding rule.

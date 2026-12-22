@@ -63,6 +63,7 @@ func cmdStatus(c *cmdCtx, args []string) {
 		c.die("Session not found: %s (looked in %s)", sid, dir)
 	}
 	sj := filepath.Join(dir, "session.json")
+	c.recordEnded(sid)
 	rec, ok := sessionRecord(sj)
 	if !ok {
 		c.die("Session %s has no readable session.json (in %s)", sid, dir)
@@ -73,6 +74,9 @@ func cmdStatus(c *cmdCtx, args []string) {
 		state = c.liveState(sid)
 	}
 	if r := field("end_reason"); r != "" && field("end_time") != "" {
+		if d := field("end_detail"); d != "" {
+			r += ": " + d
+		}
 		state += " (" + r + ")"
 	}
 	kind := "tier " + field("tier")

@@ -39,6 +39,7 @@ type fakeRuntime struct {
 	calls     []string
 	failStart string // an id whose Start fails
 	failKill  string // an id whose Destroy fails
+	onDestroy func(id string)
 }
 
 func (f *fakeRuntime) Create(_ context.Context, m runtime.MicroVM) error {
@@ -61,6 +62,9 @@ func (f *fakeRuntime) Start(_ context.Context, id string) error {
 
 func (f *fakeRuntime) Destroy(_ context.Context, id string, _ time.Duration) error {
 	f.calls = append(f.calls, "destroy "+id)
+	if f.onDestroy != nil {
+		f.onDestroy(id)
+	}
 	if id == f.failKill {
 		return errors.New("shim stuck")
 	}
@@ -399,17 +403,205 @@ func TestTeardownIncomplete(t *testing.T) {
 	ctx := context.Background()
 	r.d.Start(ctx, spec("s-one", 2048))
 	r.rt.failKill = "s-one"
-	if err := r.d.Stop(ctx, "s-one", "operator stop"); err != nil {
+	if err := r.d.Stop(ctx, "s-one", "operator stop"); !errors.Is(err, ErrStillRunning) || !strings.Contains(err.Error(), "shim stuck") {
 		t.Fatal(err)
 	}
 	s, _ := r.d.Journal.Load("s-one")
-	live := s.Live()
-	if s.State != journal.Terminated || len(live) != 1 || live[0].State != journal.Incomplete || !strings.Contains(live[0].Note, "shim stuck") {
+	i := slices.IndexFunc(s.Resources, func(r journal.Resource) bool { return r.Kind == KindContainer })
+	if c := s.Resources[i]; s.State != journal.Stopping || c.State != journal.Incomplete || !strings.Contains(c.Note, "shim stuck") {
 		t.Errorf("%+v", s)
+	}
+	if len(r.gw.running) != 0 {
+		t.Error("the gateway still runs")
+	}
+	if h, _ := r.d.holding(""); len(h) != 1 {
+		t.Error("its memory was given away")
 	}
 	// the namespace still went, after the microVM failed
 	if len(r.ns.names) != 0 {
 		t.Errorf("namespaces %v", r.ns.names)
+	}
+	// tried again, less and less often, without the records growing
+	kills := func() (n int) {
+		for _, c := range r.rt.calls {
+			if c == "destroy s-one" {
+				n++
+			}
+		}
+		return n
+	}
+	for range 100 {
+		*r.now = r.now.Add(10 * time.Second)
+		r.d.Reap(ctx)
+	}
+	if n := kills(); n < 4 || n > 10 {
+		t.Errorf("%d tries in 1000 s", n)
+	}
+	if s2, _ := r.d.Journal.Load("s-one"); len(s2.Events) != len(s.Events) {
+		t.Errorf("events %+v", s2.Events)
+	}
+	r.rt.failKill = ""
+	*r.now = r.now.Add(EndRetryMax)
+	r.d.Reap(ctx)
+	if s, _ = r.d.Journal.Load("s-one"); s.State != journal.Terminated || len(s.Live()) != 0 || s.EndReason != "operator stop" || len(r.d.ending) != 0 {
+		t.Errorf("%+v", s)
+	}
+	if ev := strings.Join(auditTypes(t, r.d.AuditRoot, "s-one", "events.jsonl"), ","); ev != "session_requested,session_running,teardown_incomplete,session_end" {
+		t.Error(ev)
+	}
+}
+
+// TestReconcileStuckSession: a session whose microVM cannot be stopped does not keep sandboxd from
+// serving, and is not taken for ended.
+func TestReconcileStuckSession(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.d.Start(ctx, spec("s-one", 2048))
+	r.rt.failKill = "s-one"
+	if err := r.d.Reconcile(ctx); err != nil || !r.d.ready {
+		t.Fatal(err)
+	}
+	if s, _ := r.d.Journal.Load("s-one"); s.State != journal.Stopping {
+		t.Error(s.State)
+	}
+	r.rt.failKill = ""
+	*r.now = r.now.Add(EndRetryMin)
+	r.d.Reap(ctx)
+	if s, _ := r.d.Journal.Load("s-one"); s.State != journal.Terminated || s.EndReason != "sandboxd restarted" {
+		t.Errorf("%+v", s)
+	}
+}
+
+// TestEndWithoutJournal: a journal that cannot be written or read does not keep a session running.
+func TestEndWithoutJournal(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	for _, unreadable := range []bool{false, true} {
+		r := newRig(t)
+		ctx := context.Background()
+		r.d.Start(ctx, spec("s-one", 2048, "db"))
+		r.d.Start(ctx, spec("s-two", 2048))
+		rec := filepath.Join(r.d.Journal.Dir, "s-one.json")
+		good, _ := os.ReadFile(rec)
+		if unreadable {
+			os.WriteFile(rec, []byte("{"), 0o600)
+			r.gw.running["s-one"] = 0 // the pid is in the journal; the real Stop does not need it
+		} else {
+			os.Chmod(r.d.Journal.Dir, 0o500)
+		}
+		if err := r.d.Stop(ctx, "s-one", "operator stop"); err == nil {
+			t.Error("said to have ended")
+		}
+		if !unreadable && len(r.rt.vms) != 1 || len(r.gw.running) != 1 && !unreadable {
+			t.Errorf("runs on: %v %v", r.rt.vms, r.gw.running)
+		}
+		os.Chmod(r.d.Journal.Dir, 0o700)
+		if unreadable {
+			*r.now = r.now.Add(10 * time.Minute)
+			r.d.Reap(ctx)
+			os.WriteFile(rec, good, 0o600)
+		}
+		*r.now = r.now.Add(EndRetryMax)
+		r.d.Reap(ctx)
+		if s, _ := r.d.Journal.Load("s-one"); s.State != journal.Terminated && !unreadable || len(r.d.ending) != 0 && !unreadable {
+			t.Errorf("unreadable %v: %+v", unreadable, s)
+		}
+	}
+}
+
+// TestContainByName: with its record unreadable, a session's microVMs are found by their names.
+func TestContainByName(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.d.Start(ctx, spec("s-one", 2048, "db"))
+	r.d.Start(ctx, spec("x-s-one", 2048))
+	os.WriteFile(filepath.Join(r.d.Journal.Dir, "s-one.json"), []byte("{"), 0o600)
+	r.d.contain(ctx, "s-one", "x", false)
+	if len(r.rt.vms) != 1 || r.rt.vms["x-s-one"].ID == "" {
+		t.Errorf("%v", r.rt.vms)
+	}
+}
+
+// TestAuditFailureEndsSession: a session whose audit log cannot be written, or is full, ends, and
+// the host can tell that records are missing.
+func TestAuditFailureEndsSession(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	r := newRig(t)
+	ctx := context.Background()
+	r.d.Start(ctx, spec("s-one", 2048))
+	r.d.Start(ctx, spec("s-two", 2048))
+	ev := filepath.Join(r.d.AuditRoot, "s-one", "events.jsonl")
+	os.Chmod(ev, 0o400)
+	r.d.RecordDrop("s-one", map[string]any{"rule": "drop"})
+	os.Chmod(ev, 0o600)
+	r.d.MissedDrops()
+	r.d.Collect()
+	r.d.Collect()
+	r.d.Reap(ctx)
+	s, _ := r.d.Journal.Load("s-one")
+	if s.State != journal.Terminated || s.EndReason != "its audit log could not be written" {
+		t.Errorf("%+v", s)
+	}
+	if s, _ := r.d.Journal.Load("s-two"); s.State != journal.Running {
+		t.Error("the other session ended")
+	}
+	if got := strings.Join(auditTypes(t, r.d.AuditRoot, "s-two", "events.jsonl"), ","); got != "session_requested,session_running,link_drops_missed" {
+		t.Error(got)
+	}
+	b, _ := os.ReadFile(ev)
+	if strings.Contains(string(b), `"seq":3,`) || !strings.Contains(string(b), `"seq":4,`) {
+		t.Errorf("no gap:\n%s", b)
+	}
+	// resumed under its id, it starts with a clean slate
+	if _, err := r.d.Start(ctx, spec("s-one", 2048)); err != nil {
+		t.Error(err)
+	}
+	r.d.Reap(ctx)
+	if s, _ := r.d.Journal.Load("s-one"); s.State != journal.Running {
+		t.Errorf("%+v", s)
+	}
+}
+
+// TestFullDisk: an almost full disk ends every session, stopping all of them before it gives the
+// reserved space back, and starts none.
+func TestFullDisk(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	free := uint64(10 << 30)
+	r.d.Free = func() (uint64, error) { return free, nil }
+	r.d.ReserveFile = filepath.Join(t.TempDir(), "reserve")
+	r.d.Reap(ctx)
+	if st, err := os.Stat(r.d.ReserveFile); err != nil || st.Size() != ReserveBytes {
+		t.Fatal(err)
+	}
+	r.d.Start(ctx, spec("s-one", 2048))
+	r.d.Start(ctx, spec("s-two", 2048))
+	free = MinFree
+	r.d.Reap(ctx)
+	if len(r.d.live) != 2 {
+		t.Error("ended with enough space")
+	}
+	free = MinFree - 1
+	r.rt.onDestroy = func(string) {
+		if _, err := os.Stat(r.d.ReserveFile); err != nil {
+			t.Error("the reserve was given back while a session ran")
+		}
+	}
+	r.d.Reap(ctx)
+	for _, id := range []string{"s-one", "s-two"} {
+		if s, _ := r.d.Journal.Load(id); s.State != journal.Terminated || !strings.Contains(s.EndReason, "almost full") {
+			t.Errorf("%+v", s)
+		}
+	}
+	if _, err := os.Stat(r.d.ReserveFile); err == nil {
+		t.Error("the reserve was kept")
+	}
+	free = 2*MinFree - 1
+	if _, err := r.d.Start(ctx, spec("s-three", 2048)); err == nil || !strings.Contains(err.Error(), "almost full") {
+		t.Error(err)
 	}
 }
 
@@ -571,6 +763,7 @@ func auditTypes(t *testing.T, root, id, file string) []string {
 
 // fakeBroker records handovers.
 type fakeBroker struct {
+	refs     []string
 	key      []byte
 	handed   map[string][][]Use
 	sockets  []string
@@ -583,8 +776,11 @@ type fakeBroker struct {
 
 func (f *fakeBroker) SetKey(k []byte) error    { f.key = append([]byte(nil), k...); return nil }
 func (f *fakeBroker) Put(string, []byte) error { return nil }
-func (f *fakeBroker) Delete(string) error      { return nil }
-func (f *fakeBroker) List() ([]string, error)  { return nil, nil }
+func (f *fakeBroker) Delete(ref string) error {
+	f.refs = slices.DeleteFunc(f.refs, func(r string) bool { return r == ref })
+	return nil
+}
+func (f *fakeBroker) List() ([]string, error) { return slices.Clone(f.refs), nil }
 func (f *fakeBroker) Refresh(_ context.Context, ref string, minValid time.Duration) (int64, error) {
 	if ref != "agent.codex" {
 		return 0, errors.New("no such login")
@@ -1055,6 +1251,32 @@ func TestHostEndpointScoping(t *testing.T) {
 	}
 	if n := len(r.net.hosteps); n != 2 || len(r.net.hosteps[1]) != 0 {
 		t.Errorf("withdrawn: %v", r.net.hosteps)
+	}
+}
+
+// TestInfraCredentialsEndWithSession: a session's infra credentials leave the broker store when it
+// ends, and those of a launch that never started a session after an hour; others stay.
+func TestInfraCredentialsEndWithSession(t *testing.T) {
+	r := newRig(t)
+	fb := &fakeBroker{refs: []string{"secret.X", "agent.claude", "infra.s-one.kube.0", "infra.s-one.INFRA_TOKEN", "infra.s-two.kube.0", "infra.s-never.kube.0"}}
+	r.d.Broker = fb
+	ctx := context.Background()
+	r.d.Start(ctx, spec("s-one", 1024))
+	r.d.Start(ctx, spec("s-two", 1024))
+	r.d.Reap(ctx)
+	if len(fb.refs) != 6 {
+		t.Fatalf("in use, and gone: %q", fb.refs)
+	}
+	if err := r.d.Stop(ctx, "s-one", "operator stop"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(fb.refs, " "); got != "secret.X agent.claude infra.s-two.kube.0 infra.s-never.kube.0" {
+		t.Errorf("after the stop: %s", got)
+	}
+	*r.now = r.now.Add(InfraUnclaimed)
+	r.d.Reap(ctx)
+	if got := strings.Join(fb.refs, " "); strings.Contains(got, "s-never") || !strings.Contains(got, "secret.X agent.claude") {
+		t.Errorf("after an hour: %s", got)
 	}
 }
 

@@ -138,3 +138,114 @@ func TestRestorePolicyMasked(t *testing.T) {
 		}
 	}
 }
+
+// TestMaskedAfterSync: masking a path takes the copy the VM already had out of it, the agent's
+// version included once held; a file the agent then makes there stays; a removal that fails stops
+// a launch.
+func TestMaskedAfterSync(t *testing.T) {
+	for _, launch := range []bool{true, false} {
+		host, vmdir, state := t.TempDir(), t.TempDir(), t.TempDir()
+		for _, p := range []string{"conf/a.yaml", "conf/b.yaml", "conf/d.yaml", "dir/x"} {
+			write(t, host, p, "REAL-"+p+"\n")
+		}
+		write(t, host, ".sandbox/config.yaml", "x: y\n")
+		store := &syncgate.Store{Dir: filepath.Join(state, "quarantine")}
+		vm := pipeVM(t, vmdir)
+		e := &Engine{Repo: host, StateFile: filepath.Join(state, "s.json"), Store: store, VM: vm, RestorePolicy: launch}
+		if _, err := e.Sync(); err != nil || vmHolds(t, vmdir, "REAL-") == "" {
+			t.Fatal(err)
+		}
+		write(t, vmdir, "conf/b.yaml", "REAL-conf/b.yaml\nagent\n")
+		os.Remove(filepath.Join(vmdir, "conf/d.yaml"))
+		write(t, host, ".sandbox/config.yaml", "masked_paths:\n  - conf/a.yaml\n  - conf/b.yaml\n  - conf/d.yaml\n  - dir/\n")
+		rep, err := e.Sync()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f := vmHolds(t, vmdir, "REAL-"); f != "" {
+			t.Errorf("launch %v: the VM still has %s (%+v)", launch, f, rep)
+		}
+		if sorted(rep.ToVM) != ".sandbox/config.yaml,conf/a.yaml,conf/b.yaml,dir/x" || sorted(rep.Quarantined) != "conf/b.yaml" {
+			t.Errorf("%+v", rep)
+		}
+		if read(host, "conf/b.yaml") != "REAL-conf/b.yaml\n" || !exists(host, "conf/d.yaml") {
+			t.Error("the host's files")
+		}
+		write(t, vmdir, "conf/a.yaml", "agent's own\n")
+		for range 2 {
+			if _, err := e.Sync(); err != nil || read(vmdir, "conf/a.yaml") != "agent's own\n" {
+				t.Errorf("the agent's own file: %q %v", read(vmdir, "conf/a.yaml"), err)
+			}
+		}
+
+		// an agent that made the synced file unreadable hides it from the scan
+		if os.Getuid() == 0 {
+			continue
+		}
+		write(t, host, "conf/c.yaml", "REAL-c\n")
+		if _, err := e.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(filepath.Join(vmdir, "conf/c.yaml"), 0)
+		write(t, host, ".sandbox/config.yaml", "masked_paths:\n  - conf/c.yaml\n")
+		rep, err = e.Sync()
+		if gone := !exists(vmdir, "conf/c.yaml"); !gone && (launch && err == nil || !launch && len(rep.Unsynced) == 0) {
+			t.Errorf("launch %v: left unreadable without a word: %v %+v", launch, err, rep)
+		}
+	}
+}
+
+// TestUnseenByTheGate: what the VM's copy hides from a launch's checks is not sent by the live sync
+// once the agent stops hiding it; the next launch sends it, to be checked.
+func TestUnseenByTheGate(t *testing.T) {
+	host, vmdir, state := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, host, ".envrc", "one\n")
+	write(t, host, "a.txt", "a\n")
+	e := &Engine{Repo: host, StateFile: filepath.Join(state, "s.json"), VM: pipeVM(t, vmdir), Store: &syncgate.Store{Dir: filepath.Join(state, "q")}}
+	pass := func(launch bool) Report {
+		t.Helper()
+		e.RestorePolicy = launch
+		rep, err := e.Sync()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	pass(true)
+	// session 1's agent: a directory where a file may come, a link for a parent, a held change
+	os.Mkdir(filepath.Join(vmdir, "secret.tfvars"), 0o755)
+	os.Symlink("/nowhere", filepath.Join(vmdir, "keys")) // held: it leads out of the repository
+	write(t, vmdir, ".envrc", "agent\n")
+	pass(false)
+	write(t, host, "secret.tfvars", "SECRET\n")
+	write(t, host, "keys/k", "SECRET\n")
+	write(t, host, ".envrc", "SECRET\n")
+	rep := pass(true)
+	if vmHolds(t, vmdir, "SECRET") != "" || !strings.Contains(strings.Join(rep.Unsynced, "\n"), "secret.tfvars") {
+		t.Fatalf("the launch: %+v", rep)
+	}
+	// session 2's agent clears the way
+	os.Remove(filepath.Join(vmdir, "secret.tfvars"))
+	os.Remove(filepath.Join(vmdir, "keys"))
+	write(t, vmdir, ".envrc", "one\n")
+	write(t, host, "a.txt", "b\n")
+	for range 2 {
+		rep = pass(false)
+		if f := vmHolds(t, vmdir, "SECRET"); f != "" {
+			t.Errorf("the live sync sent %s", f)
+		}
+		if len(rep.Unsynced) < 2 {
+			t.Errorf("without a word: %+v", rep)
+		}
+	}
+	if read(vmdir, "a.txt") != "b\n" {
+		t.Error("an ordinary change")
+	}
+	write(t, host, "secret.tfvars", "edited\n")
+	if pass(false); read(vmdir, "secret.tfvars") != "edited\n" {
+		t.Error("the operator's edit in the session")
+	}
+	if pass(true); read(vmdir, "keys/k") != "SECRET\n" || read(vmdir, ".envrc") != "SECRET\n" {
+		t.Errorf("the next launch: %q %q", read(vmdir, "keys/k"), read(vmdir, ".envrc"))
+	}
+}

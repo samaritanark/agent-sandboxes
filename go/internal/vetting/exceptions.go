@@ -34,12 +34,31 @@ func CommittedIgnoreFingerprints(repo, rev string) []string {
 	if rev == "" {
 		rev = "HEAD"
 	}
+	if deviation.Fixed(deviation.AttestedContent) {
+		fps, _ := committedIgnore(repo, rev)
+		return fps
+	}
 	for _, name := range []string{config.RepoIgnoreName, config.RepoIgnoreFallback} {
 		if b, ok := gitShow(repo, rev, name); ok {
 			return config.StripIgnoreFileComments(b)
 		}
 	}
 	return nil
+}
+
+// committedIgnore is the ignore file's fingerprints at rev, or why they cannot be told.
+func committedIgnore(repo, rev string) ([]string, error) {
+	if !deviation.Fixed(deviation.AttestedContent) {
+		return CommittedIgnoreFingerprints(repo, rev), nil
+	}
+	if !oidRE.MatchString(rev) {
+		id, err := headCommit(repo)
+		if err != nil {
+			return nil, err
+		}
+		rev = id
+	}
+	return ignoreFingerprintsAt(repo, rev)
 }
 
 // committedList reads a YAML list from HEAD's committed .sandbox/config.yaml.
@@ -72,6 +91,15 @@ func (c Ctx) statusFields(repo string) []string { return bashcompat.ReadTab(c.St
 // VettedRepoAllowedDomains is vetted_repo_allowed_domains: the committed egress list, only for a
 // repo that is currently vetted.
 func (c Ctx) VettedRepoAllowedDomains(repo string) []string {
+	if deviation.Fixed(deviation.AttestedContent) {
+		// the attested commit's list, not HEAD's: HEAD may be past it, by commits nobody signed
+		_, commit := c.status(repo)
+		if commit == "" {
+			return nil
+		}
+		ds, _ := configListAt(repo, commit, "extra_allowed_domains")
+		return ds
+	}
 	if c.statusFields(repo)[0] != "vetted" {
 		return nil
 	}
@@ -91,7 +119,8 @@ func (c Ctx) RepoGrantedAllowedDomains(honorFlag, repo string) []string {
 // fingerprints the secret gate may honor, or nothing unless the repo is vetted (or the operator
 // accepted the unvetted repo outright).
 func (c Ctx) VettedAcceptedFingerprints(repo, acceptUnvetted string) []string {
-	f := c.statusFields(repo)
+	line, commit := c.status(repo)
+	f := bashcompat.ReadTab(line, 6)
 	status, tag, behind := f[0], f[2], f[4]
 	if status != "vetted" || tag == "" {
 		if acceptUnvetted == "true" {
@@ -109,6 +138,9 @@ func (c Ctx) VettedAcceptedFingerprints(repo, acceptUnvetted string) []string {
 		}
 	}
 	if c.ExceptionsFromCommit() == "true" {
+		if commit != "" {
+			return CommittedIgnoreFingerprints(repo, commit)
+		}
 		return CommittedIgnoreFingerprints(repo, tag)
 	}
 	return config.LoadRepoIgnoreFingerprints(repo)

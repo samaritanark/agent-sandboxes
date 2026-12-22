@@ -458,7 +458,11 @@ func runDecide(c *cmdCtx, args []string) LaunchSpec {
 		}
 	}
 	if len(honored) > 0 {
-		c.out("==> Honoring %d vetted per-repo egress domain(s) (overlay opted in via honor_repo_allowed_domains; read from each repo's signed HEAD, not its working tree); each still passes the block-list check:", len(honored))
+		from := "signed HEAD, not its working tree"
+		if deviation.Fixed(deviation.AttestedContent) {
+			from = "attested commit, not its working tree or later commits"
+		}
+		c.out("==> Honoring %d vetted per-repo egress domain(s) (overlay opted in via honor_repo_allowed_domains; read from each repo's %s); each still passes the block-list check:", len(honored), from)
 		for _, d := range honored {
 			c.out("      - %s", d)
 		}

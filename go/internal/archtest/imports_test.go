@@ -83,7 +83,7 @@ var allowed = map[string][]string{
 	// copy's index (deviation.CommittedMasks)
 	"gitindex": {},
 	// the in-VM CLI is the policy layer's front end, so it may use every policy package
-	"cli": {"agents", "helptext", "allowlist", "audit", "bashcompat", "brokerseal", "catalogue", "checks", "config", "deviation", "gate", "jqjson",
+	"cli": {"agents", "helptext", "allowlist", "audit", "bashcompat", "brokerseal", "catalogue", "checks", "config", "deviation", "egressmatch", "gate", "jqjson",
 		"l7", "link", "mounts", "onboard", "sandboxd/limits", "secretcmd", "secrets", "sessionspec", "tier", "vetting", "workspace"},
 
 	// The host binary's packages (design 5.1). They import only each other.

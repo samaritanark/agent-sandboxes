@@ -77,9 +77,11 @@ way it names (a bearer token, basic auth, a header, a query parameter).
   placeholder is refused (`credential_missing`). A request that carries no
   credential at all is relayed as it is (clients make unauthenticated calls to
   the same hosts).
-- Responses are scanned for the real value, in its common encodings, and it is
-  replaced by the placeholder before the agent sees it
-  (`credential_reflection`).
+- Responses are scanned for the real value, in its common encodings (URL, JSON,
+  hex, and base64, alone or inside a longer encoded text), and it is replaced by
+  the placeholder before the agent sees it (`credential_reflection`). This stops
+  a service that echoes a credential; it cannot stop one that transforms it in
+  some other way.
 - `TRACE` and `TRACK` are refused on every intercepted host, as are git pushes
   and package-registry writes by the [org baseline](../how-to/egress-rules.md).
 - Per-credential rate limits and quotas apply.
@@ -89,6 +91,8 @@ key that is made on your machine, kept in its keychain (or a 0600 file on
 Linux), and given to the VM only in memory. Each secret's binding is sealed with
 its value, so the VM can use a value only as it was bound on your machine. Values
 are decrypted only by short-lived helper processes, straight into the gateway.
+Infra tokens and cluster credentials are stored for one session, under its ID,
+and deleted from the store when it ends.
 
 The host pushes a launch's secrets only after checking that your command line
 or profiles name them. A secret with no binding is withheld; one marked
@@ -104,7 +108,8 @@ bindings, and L7 rules bound what that use can do.
 
 An agent's configuration is copied into each session as a writable copy and
 discarded at the end, so an agent cannot plant a setting or hook that a later
-session runs. Its conversation history is kept per agent, tier, and repository
+session runs. (Copilot and Grok are the exception: their home is kept per tier,
+settings included; see [Accepted risks](#accepted-risks).) Its conversation history is kept per agent, tier, and repository
 set, and never crosses tiers. Sessions of the same agent on the same repositories
 at the same tier share that history and are one trust domain for it: a
 conversation can carry an injected instruction from one session to the next,
@@ -123,11 +128,30 @@ credentials, since the broker keeps the real ones.
 ## The sync gate
 
 The agent edits a copy of your repository in the VM. Its changes reach your
-checkout only through the sync gate on your machine, which holds back anything
-that could run code there or change how git behaves (git config and hooks,
-filters, submodules, executable bits on such files, and the like) for you to
-review with `sandbox sync review`. The agent never writes your checkout
-directly; the host applies what passes the gate. See [Architecture](architecture.md#workspace-sync).
+checkout only through the sync gate on your machine, which holds back changes to
+the files known to run code there by themselves, or to change how git behaves,
+for you to review with `sandbox sync review`:
+
+- git configuration, hooks, attributes with filters, and submodules, including a
+  repository nested in yours, and the files in your checkout that your own git
+  configuration runs or includes (a hook that links to a script in the
+  repository, an `include.path`);
+- hook managers' files (pre-commit, lefthook, husky, mise);
+- editor, devcontainer, and terminal configuration;
+- agents' configuration: all of `.claude/` except its rules and `CLAUDE.md`, and
+  the other agents' directories (skills, commands, and subagents can run commands
+  of their own);
+- the repository's sandbox policy and masked files.
+
+A branch the agent committed to comes back as a whole. When its commits change
+one of those files, the checkout's file is held for review, and the review says
+which commits carry the change.
+
+It does not judge ordinary content. A Makefile, a package script, a CI workflow,
+or source code the agent changed comes back like any other work, and does what it
+says when you run it: review it as you would a colleague's branch. The agent never
+writes your checkout directly; the host applies what passes the gate. See
+[Architecture](architecture.md#workspace-sync).
 
 ## Teardown
 
@@ -136,6 +160,15 @@ minutes, or, for `--keep-alive`, after 24 hours idle or 7 days. Its microVMs,
 gateway, credentials in memory, readable-secret files, and configuration copy go
 with it. `sandboxd` journals each resource before it creates it, so a crash or
 reboot of the VM ends every session it cannot vouch for at the next start.
+
+Ending a session starts with what contains the agent: its microVMs are stopped,
+then its gateway, before anything is recorded or cleaned up. If one of them does
+not stop, `sandbox stop` says so, the session is not reported as ended, and
+`sandboxd` keeps trying.
+
+A session also ends when it can no longer be recorded: its audit log reached its
+size cap or cannot be written. When the VM's disk is almost full, every session
+ends, using space held in reserve for recording it.
 
 ## Accepted risks
 
@@ -166,16 +199,20 @@ reboot of the VM ends every session it cannot vouch for at the next start.
 
 ## Workspace gates
 
-- **Filesystem masks:** `.env`, `.npmrc`, `clouds.yaml`, and any
-  `kubeconfig`/`.kube/` in a workspace are covered in the agent's view, and
-  `.git/hooks`, `.vscode`, `.idea`, and `.devcontainer` are read-only to it.
+- **Filesystem masks:** your copy of `.env`, `.env.local`, `.npmrc`,
+  `clouds.yaml`, `*-openrc.sh`, `kubeconfig`, and `.kube/` at the root of a
+  workspace never enters the VM (if git tracks the file, the agent has git's
+  version of it), and `.git/hooks`, `.vscode`, `.idea`, and `.devcontainer` are read-only to it.
   Read-only *files* (`.git/config`, `.gitmodules`) are not yet enforced inside
   the microVM; the sync gate holds back any change to them either way.
 - **Secret gate:** before every tier 2 and 3 launch each `--repo` is scanned
   with [betterleaks](https://github.com/betterleaks/betterleaks), which ships
   in the appliance image. A secret found in a file the mask would **not** hide
   aborts the launch; the error names the path and gives a `sandbox mask add`
-  command to hide it (see [Extending the mask](#extending-the-mask)). The scan
+  command to hide it (see [Extending the mask](#extending-the-mask)). A secret
+  in a masked file that git tracks is reported, but does not abort the launch.
+  Git's own configuration files (the repository's, its submodules', worktrees',
+  and nested repositories') are scanned too, for a token in a remote URL. The scan
   covers your tracked and untracked files but skips gitignored dependency trees
   (`node_modules`, `.venv`, `vendor`, ...; see
   [Dependency-tree exclusion](#dependency-tree-exclusion)).
@@ -202,16 +239,15 @@ sandbox mask list --repo ~/repos/app
 ```
 
 `mask add` records each path under `masked_paths:` in
-`<repo>/.sandbox/config.yaml`; at launch those paths are mounted as empty
-overlays exactly like the built-in set (and excluded from the macOS
-workspace sync). Re-running `sandbox run` then passes the gate.
+`<repo>/.sandbox/config.yaml`; from then on the sync does not send those files
+to the VM, exactly like the built-in set, and the next launch removes a copy that
+an earlier session was given. Re-running `sandbox run` then passes the gate.
 
-**A mask hides the working copy, not git history.** The overlay covers the
-working-tree path only, and the repo is mounted into the sandbox *including*
-`.git`. So if a masked path was ever committed, the content still lives in the
+**A mask hides the working copy, not git history.** It keeps back the
+working-tree file only, and the VM's copy of the repo *includes* `.git`. So if a masked path was ever committed, the content still lives in the
 object store, and the agent — which the model treats as adversarial — can
-recover it (`git show <rev>:<path>`, `git cat-file`, or a `git worktree` / fresh
-checkout elsewhere in the writable workspace, none of which the overlay covers).
+recover it (`git show <rev>:<path>`, `git cat-file`, or a `git worktree`). For the
+same reason a masked file that git tracks is given to the agent as git has it.
 `mask add` warns when the target is in git — tracked, or committed and since
 removed, or living only on another branch — for exactly this reason. Masking
 is the right tool for **untracked** working-copy secrets — a local `.env`, a
@@ -318,7 +354,8 @@ gitignored (a locally-installed copy). Two consequences follow:
 - A directory that merely shares one of those names but is **tracked** in the
   repo — first-party code you committed — is scanned normally, because a secret
   committed there is your responsibility.
-- Only dependency-tree *names* are ever skipped. An ordinary gitignored file
+- Only dependency-tree *names* are ever skipped, and only `.gitignore` files count
+  (not `.git/info/exclude`). An ordinary gitignored file
   like `.env`, `*.key`, or a `secrets/` directory is **never** skipped — those
   are exactly what the gate exists to catch.
 
@@ -329,8 +366,8 @@ audited or derived rather than live secrets. Today that is `.secrets.baseline`, 
 SHA-1 *hashes* of already-reviewed findings for CI to diff against, so scanning
 it only produces hash-shaped false positives. This list is deliberately narrow —
 matching it hides a file from the gate, so it holds specific well-known artifact
-names, never broad patterns — and lives in `LEAKSCAN_SKIP_PATHS` in
-`lib/filesystem.sh`, changed only through source review.
+names, never broad patterns — and lives in
+`go/internal/gate/scan.go`, changed only through source review.
 
 ### Owning betterleaks' allowlist inputs
 
@@ -384,8 +421,8 @@ follow-up.
 
 ### Customising the skip list
 
-The built-in list lives in tracked source (`LEAKSCAN_DEP_DIRS` in
-`lib/filesystem.sh`), so changing it flows through code review and, where you
+The built-in list lives in tracked source
+(`go/internal/gate/scan.go`), so changing it flows through code review and, where you
 use it, the `sandbox vet` signing gate. Two config knobs adjust it at runtime,
 split by the direction of risk — mirroring the vetting posture's "only tighten
 locally" rule:
@@ -432,14 +469,15 @@ blocked-destinations check.
 
 The opt-in stops short of trusting the writable working tree. When it is on, the
 sandbox honors only the repo's **vetted committed** list: the `extra_allowed_domains:`
-in its signed `HEAD`, and only while an `agent-vetted/<sha>` attestation verifies —
-read from the committed blob, never the working tree. (Egress widening is
+in the commit its `agent-vetted/<sha>` attestation names, and only while that attestation
+verifies — read from that commit, never the working tree or a later commit. (Egress widening is
 committed-only with no working-copy option, unlike the secret-gate exceptions
 above, whose default source is the working copy — self-granting an exfil host is
 a sharper lever than clearing a reviewed false-positive, so it stays anchored to
 the signature.) The attestation is the authority for both loosening controls. So an agent that edits
-the config self-widens nothing: its edit dirties the tree (the repo goes unvetted)
-or lands in a new commit the tag no longer covers, and nothing is honored until a
-human re-vets — which re-surfaces the change for acknowledgment. The result gives
+or commits the config self-widens nothing: the launch keeps reading the attested commit
+until a human re-vets, and `sandbox vet` lists the domains it signs for. The copy's `.git` is
+the agent's to write too, so everything read on the attestation's authority is hashed again,
+from the commit the signed tag names down to the file. The result gives
 a team the check-it-in convenience and repo-scoped lists without handing the
 contained party a lever on its own containment.

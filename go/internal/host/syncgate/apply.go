@@ -187,6 +187,10 @@ func (a *Applier) check(root *os.Root, c Change, maxFile int64, total *int64, ma
 		if !st.IsDir() {
 			return dir + " is not a plain directory on the host (a symlink or a file)"
 		}
+		// a repository without a .git (a bare one, a test's fixture): its config and hooks run here
+		if _, err := root.Lstat(dir + "/HEAD"); err == nil {
+			return dir + " is a git repository of its own (it has a HEAD)"
+		}
 	}
 	cur, host, err := current(root, c.Path, maxFile)
 	if err != nil {
@@ -229,11 +233,15 @@ func (a *Applier) check(root *os.Root, c Change, maxFile int64, total *int64, ma
 
 // linkTarget refuses a symlink that leaves the repository or points into git state: the target
 // must be relative and, joined to the link's directory, stay inside the work tree and outside
-// any .git.
+// any .git. A ".." after a name is refused: were that name a symlink, it would lead elsewhere than
+// it reads.
 func (a *Applier) linkTarget(p, target string) string {
 	if target == "" || strings.ContainsRune(target, 0) || path.IsAbs(target) || strings.ContainsRune(target, '\\') ||
 		len(target) > 1 && target[1] == ':' {
 		return "symlink target is not a relative path"
+	}
+	if target != path.Clean(target) && target != path.Clean(target)+"/" {
+		return "symlink target is not in its shortest form"
 	}
 	resolved := path.Clean(path.Join(path.Dir(p), target))
 	if resolved == ".." || strings.HasPrefix(resolved, "../") || resolved == "." {

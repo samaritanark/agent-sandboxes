@@ -11,7 +11,8 @@ A session leaves two kinds of record:
   gateway, and pulled to your machine into `~/.sandbox/logs/<SESSION_ID>/`:
   - `events.jsonl`: the session's lifecycle and credential events;
   - `flows.jsonl`: every connection the agent and its dependencies made, and
-    every request on an intercepted connection;
+    every request on an intercepted connection, once as it begins and once as it
+    ends;
   - `gaps.jsonl`: written only by the host, when the pull finds records missing.
 
 The host pulls new records after every `sandbox` command it forwards to the VM,
@@ -20,6 +21,12 @@ the host already holds are never rewritten, each record carries a sequence
 number, and a jump in the sequence is recorded in `gaps.jsonl` as an
 `audit_gap`. So a record that reached your machine cannot be changed later from
 inside the VM, and records deleted there before the pull show up as a gap.
+
+A session does not outlive its records. Each file may grow to 192 MiB, and a
+long value (a path, say) is cut to 1 KiB; a session whose file is full, or whose
+records cannot be written, is ended, with that as its `end_reason`. When the VM's
+disk is almost full every session is ended, using space held in reserve for the
+last records, and no new one starts until there is room.
 
 Retention: nothing expires on its own. `sandbox cleanup` removes session
 records in the VM older than 90 days, or `--older-than DAYS`, when you run it.
@@ -63,13 +70,19 @@ Each entry has `time` (UTC ISO-8601) and `type`:
   }
   ```
 
+`session.json` also has `end_time`, and `end_reason` with `end_detail` when the
+session did not simply end with its terminal or `sandbox stop`. For one the VM
+ended by itself (it expired, its log was full, the VM restarted) the reason is
+`ended-by-sandboxd` and the detail says why; the next `sandbox list`, `status`,
+or `stop` records it.
+
 ## events.jsonl
 
 One JSON object per line, each with `seq`, `session`, `time`, and `type`:
 
 | Type | Meaning |
 |------|---------|
-| `session_requested`, `session_running`, `session_end` | the session's lifecycle; `session_end` has the `end_reason` (operator stop, attach lease expired, keep-alive limits, sandboxd restarted, ...) |
+| `session_requested`, `session_running`, `session_end` | the session's lifecycle; `session_end` has the `end_reason` (operator stop, attach lease expired, keep-alive limits, sandboxd restarted, its audit log full, the disk almost full, ...) |
 | `attached`, `detached` | a terminal attached to the agent, and its exit status |
 | `dependency_up` | a dependency microVM (a profile's `services:` or `mcps:`) started |
 | `dependency_exited` | a dependency's process ended while its session ran |
@@ -83,7 +96,7 @@ One JSON object per line, each with `seq`, `session`, `time`, and `type`:
 | `credential_rate_limited`, `credential_quota_exhausted` | a credential's limits were reached; refused |
 | `link_drop` | a packet that tried to leave the session other than through its gateway was dropped |
 | `tls_leaves_renewed` | the session's interception certificates were renewed |
-| `audit_truncated` | the log reached its size cap; later records were not written |
+| `audit_truncated` | the log reached its size cap; the session is ended |
 
 ## flows.jsonl and sandbox flows
 
@@ -94,6 +107,9 @@ decided it.
 - `flow` records are connections: the destination name (TLS SNI) or the
   dependency, the port, the bytes each way, and the decision (`allowed`,
   `blocked`, `refused`, or `dependency`) with its reason.
+- `flow_start` and `request_start` records are the same connections and requests
+  as they begin, with what is known then. `sandbox flows` shows one only when it
+  has no end record, as `opened`: it is still open, or the session's end cut it.
 - `request` records are HTTP requests on an intercepted connection (a host with
   a credential binding or an L7 rule): method, host, path, status, and the
   deciding rule (`default:forward` when no rule matched). Query strings are not

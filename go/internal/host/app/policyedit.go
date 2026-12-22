@@ -136,10 +136,15 @@ func visible(s string) string {
 	return b.String()
 }
 
+// line is visible for text printed within a line.
+func line(s string) string {
+	return strings.NewReplacer("\n", "<U+000A>", "\t", "<U+0009>").Replace(visible(s))
+}
+
 // sayRestored tells the operator which policy files a pass put back.
 func (a *app) sayRestored(prefix string, rep syncengine.Report) {
 	if len(rep.Restored) > 0 {
 		fmt.Fprintf(a.env.Stdout, "%sthe VM's copy had its own %s; using yours. The other version is held: sandbox sync review\n",
-			prefix, strings.Join(rep.Restored, ", "))
+			prefix, line(strings.Join(rep.Restored, ", ")))
 	}
 }

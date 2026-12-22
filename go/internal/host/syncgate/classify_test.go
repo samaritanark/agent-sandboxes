@@ -45,7 +45,16 @@ func TestClassify(t *testing.T) {
 		{".vscode/settings.json", linux, Quarantine}, {"pkg/.idea/x.xml", linux, Quarantine}, {".devcontainer/devcontainer.json", linux, Quarantine},
 		{".husky/pre-commit", linux, Quarantine}, {".hooks/pre-push", linux, Quarantine}, {".HOOKS/pre-push", apfs, Quarantine},
 		{".claude/settings.json", linux, Quarantine}, {".claude/settings.local.json", linux, Quarantine}, {".claude/hooks/x.sh", linux, Quarantine},
-		{".claude/commands/x.md", linux, Apply},
+		{".claude/commands/x.md", linux, Quarantine}, {".claude/skills/a/SKILL.md", linux, Quarantine}, {"pkg/.CLAUDE/agents/a.md", apfs, Quarantine},
+		{".claude", linux, Quarantine}, {".claude/rules", linux, Quarantine}, {".claude/worktrees", linux, Quarantine}, {".github", linux, Quarantine}, {"a/.github", linux, Quarantine},
+		{".claude/CLAUDE.md", linux, Apply}, {".claude/rules/go.md", linux, Apply}, {".claude/worktrees/w/main.go", linux, Apply},
+		{".claude/worktrees/w/.claude/settings.json", linux, Quarantine}, {".claude/worktrees/w/.git", linux, Quarantine},
+		{".agents/skills/a/SKILL.md", linux, Quarantine}, {".github/skills/a/SKILL.md", linux, Quarantine}, {".github/agents/a.md", linux, Quarantine},
+		{"lefthook-local.toml", linux, Quarantine}, {"Lefthook.json", apfs, Quarantine}, {".lefthook/pre-commit/x", linux, Apply}, {"lefthook/doc.md", linux, Apply},
+		{"mise.production.toml", linux, Quarantine}, {".mise.toml", linux, Quarantine}, {"mise/config.toml", linux, Quarantine}, {".config/mise/conf.d/a.toml", linux, Quarantine},
+		{"mise/readme.md", linux, Apply}, {".zed/tasks.json", linux, Quarantine}, {"app.code-workspace", linux, Quarantine}, {".exrc", linux, Quarantine},
+		// a repository without a .git in its path
+		{"docs/HEAD", linux, Quarantine}, {"docs/head", apfs, Quarantine}, {"docs/head", linux, Apply}, {"HEAD", linux, Apply}, {"docs/HEAD.md", linux, Apply},
 		// other agents' project config that runs commands
 		{".mcp.json", linux, Quarantine}, {"pkg/.codex/config.toml", linux, Quarantine}, {".codex/hooks.json", linux, Quarantine},
 		{".github/hooks/pre.json", linux, Quarantine}, {".github/copilot/settings.json", linux, Quarantine}, {".github/mcp.json", linux, Quarantine},

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/agents"
 	"github.com/samaritanark/agent-sandboxes/go/internal/audit"
@@ -67,10 +68,18 @@ type Sessions interface {
 	// List is every session sandboxd holds that has not ended, with its state (sandboxd's:
 	// REQUESTED, ADMITTED, STARTING, RUNNING, STOPPING, FAILED).
 	List() ([]SessionState, error)
+	// Ended is every session sandboxd knows that has ended.
+	Ended() ([]EndedSession, error)
 }
 
 // SessionState is one session as sandboxd reports it.
 type SessionState struct{ ID, State string }
+
+// EndedSession is one session sandboxd ended, when, and why.
+type EndedSession struct {
+	ID, Reason string
+	At         time.Time
+}
 
 // LaunchEnv is what run needs from the VM to launch: sandboxd, the pinned agent images, and the
 // workspace copies. Each is nil in the differential tests, where RunHandoff stands in.

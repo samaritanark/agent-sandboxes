@@ -48,5 +48,5 @@ image ([Installing](installing.md#3-build-the-appliance-image)).
 
 Corporate CA certificates are no longer built into the images, as v2 did from
 `config/extra-ca-certs/`: v3 gives every session the trust bundle at run time,
-including `~/.sandbox/extra-ca-certs/` and the overlay's. See [TLS-intercept
-proxies](tls-intercept-proxies.md).
+including `~/.sandbox/extra-ca-certs/` (an overlay's are not read yet). See
+[TLS-intercept proxies](tls-intercept-proxies.md).

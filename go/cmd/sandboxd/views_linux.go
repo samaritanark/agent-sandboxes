@@ -129,6 +129,38 @@ func (m *viewMounter) Over(view, rel, cover string) error {
 	return nil
 }
 
+func (m *viewMounter) Dir(view, rel, dst string) error {
+	vfd, err := syscall.Open(view, oPath|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(vfd)
+	fd, err := openBeneath(vfd, rel)
+	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.EXDEV) {
+		return daemon.ErrNoTarget
+	}
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+		return daemon.ErrNoTarget
+	}
+	if err := m.View(fdPath(fd), dst); err != nil {
+		return err
+	}
+	if err := syscall.Mount("", dst, "", syscall.MS_REMOUNT|syscall.MS_BIND|syscall.MS_RDONLY, ""); err != nil {
+		syscall.Unmount(dst, syscall.MNT_DETACH)
+		os.Remove(dst)
+		return fmt.Errorf("read-only %s: %w", rel, err)
+	}
+	return nil
+}
+
 func (m *viewMounter) Unmount(dst string) error {
 	err := syscall.Unmount(dst, syscall.MNT_DETACH)
 	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOENT) {

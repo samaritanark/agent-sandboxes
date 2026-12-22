@@ -165,6 +165,19 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+// TestTagNamesVersion: a version's tag answered with another version's image, signed all the same,
+// is refused before its disk is downloaded; a tag that names no version is not compared.
+func TestTagNamesVersion(t *testing.T) {
+	r, _ := newRegistry(t)
+	for tag, ok := range map[string]bool{"3.0.1": true, "v3.0.1": true, "3.0.2": false, "v3.0.0": false, "latest": true} {
+		r.manifests[tag], r.pulls = r.manifests["3.0.1"], 0
+		f := &Fetcher{Insecure: true, Arch: "arm64", Cache: t.TempDir(), Verify: accept}
+		if _, err := f.Fetch(context.Background(), r.ref(t, ":"+tag), nil); (err == nil) != ok || !ok && r.pulls != 0 {
+			t.Errorf("%s: %v, %d pulls", tag, err, r.pulls)
+		}
+	}
+}
+
 // TestFetchRefuses: no verifier, a verifier that refuses, a tampered disk, a missing
 // architecture, a manifest that is not what its digest names, and a token service that is not
 // HTTPS; none leaves a disk behind.

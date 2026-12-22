@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/deviation"
 
@@ -157,5 +158,42 @@ func TestSessionHistoryRepos(t *testing.T) {
 	write("/h/c")
 	if _, hr, ok := SessionHistoryRepos(id, Env{LogsDir: logs}); !ok || hr != "" {
 		t.Errorf("not one of the repositories: %q", hr)
+	}
+}
+
+// TestEndedBySandboxd: a session sandboxd ended by itself gets its record closed, with when and why,
+// by the next list, status, or stop; one the operator stopped gets only the time, and a record
+// already closed stays as it is.
+func TestEndedBySandboxd(t *testing.T) {
+	at := time.Date(2026, 12, 22, 3, 4, 5, 0, time.UTC)
+	for _, cmd := range [][]string{{"list"}, {"status", "ses-x"}, {"stop", "ses-x"}} {
+		defer deviation.Force(deviation.SessionLabels)()
+		e, fs, _ := launchEnv(t)
+		fs.ended = []EndedSession{{ID: "ses-x", Reason: "keep-alive limit", At: at}, {ID: "ses-op", Reason: "operator stop", At: at},
+			{ID: "ses-done", Reason: "keep-alive limit", At: at}, {ID: "ses-gone", Reason: "x", At: at}}
+		x := sessionJSON(t, e, "ses-x", `{"session_id":"ses-x","agent":"claude","tier":"3","infra_token":true}`)
+		op := sessionJSON(t, e, "ses-op", `{"session_id":"ses-op"}`)
+		done := sessionJSON(t, e, "ses-done", `{"session_id":"ses-done","end_time":"2026-01-01T00:00:00Z"}`)
+		var out, errb bytes.Buffer
+		if rc := Run(cmd, e, &out, &errb); rc != 0 {
+			t.Fatalf("%q: %d %s", cmd, rc, errb.String())
+		}
+		b, _ := os.ReadFile(x)
+		if s := string(b); !strings.Contains(s, `"end_time": "2026-12-22T03:04:05Z"`) || !strings.Contains(s, `"end_reason": "ended-by-sandboxd"`) || !strings.Contains(s, `"end_detail": "keep-alive limit"`) {
+			t.Errorf("%q: %s", cmd, s)
+		}
+		b, _ = os.ReadFile(op)
+		if listed := strings.Contains(string(b), "2026-12-22"); listed != (cmd[0] == "list") || strings.Contains(string(b), "end_reason") {
+			t.Errorf("%q: the operator's: %s", cmd, b)
+		}
+		if b, _ := os.ReadFile(done); !strings.Contains(string(b), "2026-01-01") || strings.Contains(string(b), "end_reason") {
+			t.Errorf("%q: a closed record changed: %s", cmd, b)
+		}
+		if cmd[0] == "status" && !strings.Contains(out.String(), "(ended-by-sandboxd: keep-alive limit)") {
+			t.Errorf("status: %s", out.String())
+		}
+		if !strings.Contains(errb.String(), "EMINDER") && cmd[0] != "status" {
+			t.Errorf("%q: no reminder: %s", cmd, errb.String())
+		}
 	}
 }

@@ -9,7 +9,7 @@ sandbox uninstall --purge      # delete the VM and all the state below, without 
 ```
 
 `uninstall` stops and deletes the sandbox VM, with everything in it (workspace
-copies, agent history, the credential broker's store), and its SSH keys in
+copies, its copy of the agents' history, the credential broker's store), and its SSH keys in
 `~/.sandbox/vm/`. Then, on a terminal, it asks about each kind of state in
 `~/.sandbox`; without a terminal it keeps them all:
 
@@ -17,6 +17,7 @@ copies, agent history, the credential broker's store), and its SSH keys in
 |---|---|
 | secrets and agent tokens | `secrets/`, `agent-home/` |
 | withheld workspace changes and sync state | `quarantine/`, `sync/` |
+| agents' conversation history | `agent-history/` |
 | logs | `logs/` |
 | settings and profiles | `config.yaml`, `profiles/`, `vetting/`, `extra-ca-certs/`, `overlays/`, `egress-rules.yaml`, `agent-config/` |
 

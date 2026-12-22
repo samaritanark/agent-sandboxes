@@ -6,6 +6,7 @@ package cli
 // counterpart: sandboxd's audit log holds the flows, and the broker's values go with the gateway.
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/audit"
@@ -45,7 +46,7 @@ func (c *cmdCtx) stopSession(id string) {
 		}
 	}
 
-	endReason, endDetail := "", ""
+	endReason, endDetail, end := "", "", ""
 	s := c.env.Launch.Sessions
 	live, err := s.Live(id)
 	switch {
@@ -54,6 +55,8 @@ func (c *cmdCtx) stopSession(id string) {
 		endReason, endDetail = "teardown-incomplete", firstErrLine(err)
 	case !live:
 		c.warn("Pod %s not found (already stopped).", pod)
+		c.recordEnded(id)
+		end = jqAlt(sj, "end_time", "") // when it did end, not now
 	default:
 		if err := s.Stop(id, "operator stop"); err != nil {
 			c.warn("Session teardown FAILED — containment may be INCOMPLETE; its microVM could still be running. Investigate before trusting this session as stopped. sandboxd: %s", firstErrLine(err))
@@ -76,14 +79,51 @@ func (c *cmdCtx) stopSession(id string) {
 		}
 	}
 	if isDir(logDir) {
-		end := c.stamp()
-		audit.UpdateEndTime(logDir, end)
+		if end == "" {
+			end = c.stamp()
+			audit.UpdateEndTime(logDir, end)
+		}
 		audit.RecordEndReason(logDir, endReason, endDetail)
 		audit.RecordDependenciesDown(logDir, end)
 	}
 	c.out("")
 	c.out("Session %s stopped.", id)
 	c.out("Logs: %s", logDir)
+}
+
+// EndedBySandboxd is a record's end reason when sandboxd ended the session itself (it expired, its
+// audit log or the disk was full, sandboxd restarted); the detail is sandboxd's reason.
+const EndedBySandboxd = "ended-by-sandboxd"
+
+// recordEnded closes the records of sessions sandboxd ended with no command there to do it, with
+// when and why: every one, or only session id's.
+func (c *cmdCtx) recordEnded(only string) {
+	if c.env.Launch.Sessions == nil {
+		return
+	}
+	ended, err := c.env.Launch.Sessions.Ended()
+	if err != nil {
+		return // the command that follows says sandboxd cannot be reached
+	}
+	for _, e := range ended {
+		dir := filepath.Join(c.env.LogsDir, e.ID)
+		sj := dir + "/session.json"
+		if only != "" && e.ID != only || !isRegularFile(sj) || jqAlt(sj, "end_time", "") != "" {
+			continue
+		}
+		at := e.At.UTC().Format("2006-01-02T15:04:05Z")
+		audit.UpdateEndTime(dir, at)
+		if e.Reason != "" && e.Reason != "operator stop" {
+			audit.RecordEndReason(dir, EndedBySandboxd, e.Reason)
+			if only == "" {
+				c.warn("Session %s was ended by the sandbox VM: %s", e.ID, e.Reason)
+				if jqAlt(sj, "infra_token", "false") == "true" || jqAlt(sj, "infra_kubeconfig", "false") == "true" {
+					c.warn("REMINDER: revoke the infra credentials it used, or let them expire.")
+				}
+			}
+		}
+		audit.RecordDependenciesDown(dir, at)
+	}
 }
 
 func firstErrLine(err error) string {

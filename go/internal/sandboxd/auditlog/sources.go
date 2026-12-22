@@ -18,6 +18,24 @@ func Flow(line []byte) (typ string, rec map[string]any, ok bool) {
 		return "", nil, false
 	}
 	rec = map[string]any{}
+	// logged as it begins: what is known then, under a type of its own ("flow" and "request" are the
+	// finished ones, with their bytes and status)
+	switch log, _ := in["log"].(string); log {
+	case "TcpUpstreamConnected", "TcpConnectionStart", "DownstreamStart":
+		for _, k := range []string{"start", "sni", "destination", "port", "upstream", "dependency", "authority", "method"} {
+			if v, ok := in[k]; ok && v != nil && v != "-" {
+				rec[k] = v
+			}
+		}
+		if p, ok := in["path"].(string); ok {
+			rec["path"], _, _ = strings.Cut(p, "?")
+		}
+		clip(rec)
+		if in["intercepted"] == true {
+			return "request_start", rec, true
+		}
+		return "flow_start", rec, true
+	}
 	if in["intercepted"] == true {
 		// one request on an intercepted connection: what was asked and how the L7 rules decided;
 		// never a header, body, or query string
@@ -42,6 +60,7 @@ func Flow(line []byte) (typ string, rec map[string]any, ok bool) {
 		if f, _ := in["flags"].(string); f != "" && f != "-" {
 			rec["flags"] = f
 		}
+		clip(rec)
 		return "request", rec, true
 	}
 	// destination: a connection to an allowlisted IP address (the gateway's direct listener)
@@ -61,6 +80,7 @@ func Flow(line []byte) (typ string, rec map[string]any, ok bool) {
 			rec["flags"] = f // an upstream failure, for example
 		}
 	}
+	clip(rec)
 	return "flow", rec, true
 }
 
@@ -89,6 +109,7 @@ func BrokerEvent(line []byte) (typ string, rec map[string]any, ok bool) {
 	if p, ok := in["path"].(string); ok {
 		rec["path"], _, _ = strings.Cut(p, "?")
 	}
+	clip(rec)
 	if typ == "refused" {
 		typ = "broker_refused"
 	}
@@ -120,12 +141,12 @@ func TailWith(path string, off int64, flows *File, parse func([]byte) (string, m
 		if err != nil {
 			return off, nil // a partial line waits for the next call
 		}
-		off += int64(len(line))
 		if typ, rec, ok := parse(line); ok {
 			if err := flows.Append(typ, rec); err != nil {
-				return off, err
+				return off, err // this line is tried again at the next call
 			}
 		}
+		off += int64(len(line))
 	}
 }
 

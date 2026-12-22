@@ -116,8 +116,14 @@ func infraHosts(eps []string) []string {
 	return out
 }
 
-// InfraRef is the broker store reference of an infra token's variable.
-func InfraRef(env string) string { return "infra." + env }
+// InfraRef is the broker store reference of an infra credential (a token's variable, or "kube.<n>"):
+// the session's own, under the ID the host chose for it (SessionIDEnv).
+func InfraRef(session, name string) string {
+	if session == "" {
+		return "infra." + name
+	}
+	return "infra." + session + "." + name
+}
 
 // infraTokenPresent is whether the host pushed the token for variable env: in the pre-pass every
 // token counts; with no broker store to ask (the differential tests), the file is checked, as v2
@@ -127,7 +133,7 @@ func (c *cmdCtx) infraTokenPresent(env, path string) bool {
 	case c.prepass:
 		return true
 	case c.env.CredentialPresent != nil:
-		return c.env.CredentialPresent(InfraRef(env))
+		return c.env.CredentialPresent(InfraRef(c.env.Getenv(SessionIDEnv), env))
 	}
 	return config.IsFile(path)
 }

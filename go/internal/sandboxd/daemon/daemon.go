@@ -19,13 +19,16 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/brokerseal"
@@ -184,8 +187,13 @@ type Daemon struct {
 	// ReadableRoot holds each session's readable secrets (--allow-readable); it must be on a tmpfs
 	// (/run in production). "" refuses any session with readable secrets.
 	ReadableRoot string
-	Now          func() time.Time
-	Log          *log.Logger
+	// Free is the space left on the file system with the journal and the audit logs; nil does not
+	// watch it. ReserveFile is a file there that holds ReserveBytes for ending sessions on a full
+	// disk (disk.go).
+	Free        func() (uint64, error)
+	ReserveFile string
+	Now         func() time.Time
+	Log         *log.Logger
 	// KernelRelease is the VM's kernel release, for the canary (canary.go); nil reads /proc
 	KernelRelease func() string
 
@@ -200,24 +208,89 @@ type Daemon struct {
 	// readable names each live session's readable secrets' variables, for the attach wrapper
 	readable map[string][]string
 	// deps is each live session's dependencies, for restarting one that exits (deps.go)
-	deps    map[string][]*dependency
-	ready   bool
-	offsets map[string]int64 // how far each session's gateway connection log has been collected
+	deps      map[string][]*dependency
+	ready     bool
+	offsets   map[string]int64 // how far each session's gateway connection log has been collected
+	ending    map[string]*ending
+	unclaimed map[string]time.Time // infra credentials of no known session, and when each was first seen
+
+	missedDrops atomic.Bool
+	amu         sync.Mutex // guards logs and unlogged, which writers without mu use too
+	logs        map[string]*auditlog.File
+	unlogged    map[string]string // sessions whose audit log failed or is full, and why
 }
 
-// audit appends one record to a session's audit file; a failure is logged, never fatal (the
-// session's own state is the journal).
+// logFile is a session's audit file, opened once: its writers (requests, the collector, the kernel
+// log's reader) share one sequence.
+func (d *Daemon) logFile(id, file string) (*auditlog.File, error) {
+	d.amu.Lock()
+	defer d.amu.Unlock()
+	if f := d.logs[id+"/"+file]; f != nil {
+		return f, nil
+	}
+	f, err := auditlog.Open(d.AuditRoot, id, file)
+	if err != nil {
+		return nil, err
+	}
+	if d.logs == nil {
+		d.logs = map[string]*auditlog.File{}
+	}
+	d.logs[id+"/"+file] = f
+	return f, nil
+}
+
+// noteAudit marks a session whose audit log failed (err) or is full: Reap ends it, since nothing
+// it does from now on may be on record.
+func (d *Daemon) noteAudit(id string, f *auditlog.File, err error) {
+	why := ""
+	if err != nil {
+		why = "its audit log could not be written"
+		d.logf("session %s: audit: %v", id, err)
+	} else if f.Full() {
+		why = "its audit log is full"
+	}
+	if why == "" {
+		return
+	}
+	d.amu.Lock()
+	defer d.amu.Unlock()
+	if d.unlogged == nil {
+		d.unlogged = map[string]string{}
+	}
+	if d.unlogged[id] == "" {
+		d.unlogged[id] = why
+	}
+}
+
+// auditLost is why session id's audit log no longer records it, or "".
+func (d *Daemon) auditLost(id string) string {
+	d.amu.Lock()
+	defer d.amu.Unlock()
+	return d.unlogged[id]
+}
+
+// forgetAudit drops what is kept of a session's audit log in memory.
+func (d *Daemon) forgetAudit(id string) {
+	d.amu.Lock()
+	defer d.amu.Unlock()
+	delete(d.unlogged, id)
+	delete(d.logs, id+"/"+auditlog.Events)
+	delete(d.logs, id+"/"+auditlog.Flows)
+}
+
+// audit appends one record to a session's audit file. A failure ends the session at the next Reap
+// (noteAudit), and leaves a gap in the sequence for the host to see.
 func (d *Daemon) audit(id, file, typ string, rec map[string]any) {
 	if d.AuditRoot == "" {
 		return
 	}
-	f, err := auditlog.Open(d.AuditRoot, id, file)
+	f, err := d.logFile(id, file)
 	if err == nil {
-		err = f.Append(typ, rec)
+		if err = f.Append(typ, rec); err != nil {
+			f.Skip()
+		}
 	}
-	if err != nil {
-		d.logf("session %s: audit: %v", id, err)
-	}
+	d.noteAudit(id, f, err)
 }
 
 // specSummary is what the audit log keeps of a spec: names and hosts, never values.
@@ -237,45 +310,50 @@ func specSummary(s *sessionspec.Spec) map[string]any {
 		"bindings": bindings, "dependencies": deps, "allow": s.Egress.Allow, "extra_ports": s.Egress.ExtraPorts}
 }
 
-// collect copies a session's new gateway connections into its flow log.
-func (d *Daemon) collect(id string) {
+// collect copies a session's new gateway connections into its flow log, and the broker's events
+// (injections, refusals, misuse, reflections) into its events. last is the teardown's call: what
+// cannot be written then is lost, and leaves a gap.
+func (d *Daemon) collect(id string, last bool) {
 	if d.AuditRoot == "" {
-		return
-	}
-	flows, err := auditlog.Open(d.AuditRoot, id, auditlog.Flows)
-	if err != nil {
-		d.logf("session %s: audit: %v", id, err)
 		return
 	}
 	if d.offsets == nil {
 		d.offsets = map[string]int64{}
 	}
-	off, err := auditlog.Tail(filepath.Join(d.SessionRoot, id, "gateway", "connections.log"), d.offsets[id], flows)
-	if err != nil {
-		d.logf("session %s: audit: %v", id, err)
+	for _, src := range []struct {
+		log, key, file string
+		parse          func([]byte) (string, map[string]any, bool)
+	}{
+		{"connections.log", id, auditlog.Flows, auditlog.Flow},
+		{"broker.log", id + "/broker", auditlog.Events, auditlog.BrokerEvent},
+	} {
+		f, err := d.logFile(id, src.file)
+		if err == nil {
+			d.offsets[src.key], err = auditlog.TailWith(filepath.Join(d.SessionRoot, id, "gateway", src.log), d.offsets[src.key], f, src.parse)
+			if err != nil && last {
+				f.Skip()
+			}
+		}
+		d.noteAudit(id, f, err)
 	}
-	d.offsets[id] = off
-	// the broker's events: injections, refusals, misuse, reflections
-	events, err := auditlog.Open(d.AuditRoot, id, auditlog.Events)
-	if err != nil {
-		d.logf("session %s: audit: %v", id, err)
-		return
-	}
-	off, err = auditlog.TailWith(filepath.Join(d.SessionRoot, id, "gateway", "broker.log"), d.offsets[id+"/broker"], events, auditlog.BrokerEvent)
-	if err != nil {
-		d.logf("session %s: audit: %v", id, err)
-	}
-	d.offsets[id+"/broker"] = off
 }
 
 // Collect gathers every live session's new connections (sandboxd calls it periodically).
 func (d *Daemon) Collect() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	missed := d.missedDrops.Swap(false)
 	for id := range d.live {
-		d.collect(id)
+		d.collect(id, false)
+		if missed {
+			d.audit(id, auditlog.Events, "link_drops_missed", nil)
+		}
 	}
 }
+
+// MissedDrops notes that the kernel overwrote log records before they were read: some link drops,
+// of any session, are not on record. The next Collect says so in every live session's log.
+func (d *Daemon) MissedDrops() { d.missedDrops.Store(true) }
 
 // RecordDrop records a link drop (a bypass attempt) for a session sandboxd knows.
 func (d *Daemon) RecordDrop(session string, rec map[string]any) {
@@ -346,12 +424,19 @@ func (d *Daemon) Start(ctx context.Context, raw []byte) (string, error) {
 	if !d.ready {
 		return "", ErrNotReady
 	}
+	if d.low(2 * MinFree) {
+		return "", errors.New("the sandbox VM's disk is almost full; remove what you no longer need from it first")
+	}
 	if _, err := d.Journal.Create(spec); err != nil {
 		return "", err
 	}
 	id := spec.ID
+	d.forgetAudit(id)
 	d.audit(id, auditlog.Events, "session_requested", specSummary(spec))
 	holding, err := d.holding(id)
+	if why := d.auditLost(id); why != "" {
+		err = errors.New(why)
+	}
 	if err == nil {
 		err = d.Budget.Admit(holding, spec)
 	}
@@ -433,6 +518,7 @@ func (d *Daemon) mounts(spec *sessionspec.Spec) ([]runtime.Mount, error) {
 		return ms[i].Kind == sessionspec.Workspace && ms[j].Kind != sessionspec.Workspace
 	})
 	views := map[string]string{} // workspace target: its view
+	n := 0                       // the next view's number
 	var out []runtime.Mount
 	for i, m := range ms {
 		switch m.Kind {
@@ -441,7 +527,8 @@ func (d *Daemon) mounts(spec *sessionspec.Spec) ([]runtime.Mount, error) {
 				out = append(out, runtime.Mount{Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 				continue
 			}
-			v, err := d.view(spec.ID, len(views), m.Source)
+			v, err := d.view(spec.ID, n, m.Source)
+			n++
 			if err != nil {
 				return nil, err
 			}
@@ -469,6 +556,16 @@ func (d *Daemon) mounts(spec *sessionspec.Spec) ([]runtime.Mount, error) {
 					return nil, fmt.Errorf("%s over %s: %w", m.Kind, m.Target, err)
 				}
 				continue // a path the copy does not have needs no cover
+			}
+			if v, rel, ok := inView(views, m.Target); ok && m.Kind == sessionspec.ReadOnly {
+				var err error
+				if src, err = d.dirView(spec.ID, n, v, rel); err != nil && !errors.Is(err, ErrNoTarget) {
+					return nil, fmt.Errorf("%s over %s: %w", m.Kind, m.Target, err)
+				}
+				n++
+				if err != nil {
+					continue
+				}
 			}
 			out = append(out, runtime.Mount{Source: src, Target: m.Target, ReadOnly: true})
 		default:
@@ -749,10 +846,32 @@ func (d *Daemon) Stop(ctx context.Context, id, reason string) error {
 	return d.end(ctx, id, reason, false)
 }
 
-// end tears a session down: the microVMs first (the containment action), then namespaces and
-// files. A resource that cannot be removed is recorded as teardown-incomplete. failed marks the
-// session FAILED first.
-func (d *Daemon) end(ctx context.Context, id, reason string, failed bool) error {
+// ErrStillRunning: a session's microVM or gateway could not be stopped. The session stays STOPPING
+// and holds its memory, and Reap tries again.
+var ErrStillRunning = errors.New("could not be stopped, and may still be running; sandboxd keeps trying")
+
+// ending is a teardown that has not finished.
+type ending struct {
+	reason   string
+	failed   bool
+	stopped  map[string]bool  // the containers and gateway stopped so far
+	stuck    map[string]error // those that could not be
+	reported bool             // the audit log has the failure
+	next     time.Time        // when Reap tries again
+	delay    time.Duration
+}
+
+// The wait before Reap tries an unfinished teardown again, which doubles up to the maximum: a
+// try can hold sandboxd for as long as a runtime takes to not answer.
+const (
+	EndRetryMin = 10 * time.Second
+	EndRetryMax = 10 * time.Minute
+)
+
+// contain stops what runs of a session, its microVMs and then its gateway, and forgets it as live.
+// It needs neither the journal nor space on the disk to be writable, so nothing the agent does to
+// them keeps it running.
+func (d *Daemon) contain(ctx context.Context, id, reason string, failed bool) *ending {
 	if ch, ok := d.ended[id]; ok {
 		close(ch) // its attaches end now, not when the runtime answers (attach.go)
 		delete(d.ended, id)
@@ -761,11 +880,84 @@ func (d *Daemon) end(ctx context.Context, id, reason string, failed bool) error 
 	delete(d.deps, id)
 	delete(d.leaves, id)
 	delete(d.readable, id)
+	w := d.ending[id]
+	if w == nil {
+		w = &ending{reason: reason, failed: failed, stopped: map[string]bool{}, delay: EndRetryMin}
+		if d.ending == nil {
+			d.ending = map[string]*ending{}
+		}
+		d.ending[id] = w
+	}
+	w.stuck = map[string]error{}
+	stop := func(kind, name string, f func() error) {
+		if k := kind + " " + name; !w.stopped[k] {
+			if err := f(); err != nil {
+				w.stuck[k] = err
+				d.logf("session %s: teardown-incomplete: %s: %v", id, k, err)
+			} else {
+				w.stopped[k] = true
+			}
+		}
+	}
+	container := func(name string) {
+		stop(KindContainer, name, func() error { return d.Runtime.Destroy(ctx, name, StopGrace) })
+	}
+	gateway := func(name string, pid int) {
+		stop(KindGateway, name, func() error { return d.Gateways.Stop(ctx, id, pid) })
+	}
+	s, err := d.Journal.Load(id)
+	if err != nil { // by name, then
+		cs, lerr := d.Runtime.List(ctx)
+		if lerr != nil {
+			w.stuck["containers"] = lerr
+		}
+		for _, c := range append(cs, id) {
+			if c == id || strings.HasSuffix(c, "."+id) {
+				container(c)
+			}
+		}
+		gateway(id, 0)
+		return w
+	}
+	for _, r := range s.Live() {
+		if r.Kind == KindContainer {
+			container(r.Name)
+		}
+	}
+	for _, r := range s.Live() {
+		if r.Kind == KindGateway {
+			pid, _ := strconv.Atoi(r.Note)
+			gateway(r.Name, pid)
+		}
+	}
+	return w
+}
+
+// end tears a session down: the microVMs and the gateway first (contain), then namespaces and
+// files. A resource that cannot be removed is recorded as teardown-incomplete. failed marks the
+// session FAILED first. A teardown that does not finish is an error, and Reap goes on with it.
+func (d *Daemon) end(ctx context.Context, id, reason string, failed bool) error {
+	w := d.contain(ctx, id, reason, failed)
+	err := d.finish(ctx, id, w)
+	if err == nil {
+		delete(d.ending, id)
+		d.forgetAudit(id)
+		d.dropInfra()
+		return nil
+	}
+	w.next = d.now().Add(w.delay)
+	w.delay = min(2*w.delay, EndRetryMax)
+	return err
+}
+
+// finish is end after contain.
+func (d *Daemon) finish(ctx context.Context, id string, w *ending) error {
+	reason := w.reason
 	s, err := d.Journal.Load(id)
 	if err != nil {
 		return err
 	}
-	if failed && s.State != journal.Failed && s.State != journal.Stopping {
+	if w.failed && s.State != journal.Failed && s.State != journal.Stopping {
 		if _, err := d.Journal.Transition(id, journal.Failed, reason); err != nil {
 			return err
 		}
@@ -782,51 +974,73 @@ func (d *Daemon) end(ctx context.Context, id, reason string, failed bool) error 
 	live := s.Live()
 	sort.SliceStable(live, func(i, j int) bool { return order[live[i].Kind] < order[live[j].Kind] })
 	for _, r := range live {
-		if r.State == journal.Incomplete {
+		runs := r.Kind == KindContainer || r.Kind == KindGateway
+		if r.State == journal.Incomplete && !runs {
 			continue
 		}
 		var err error
 		switch r.Kind {
-		case KindContainer:
-			err = d.Runtime.Destroy(ctx, r.Name, StopGrace)
+		case KindContainer, KindGateway:
+			err = w.stuck[r.Kind+" "+r.Name] // contain stopped it, or could not
 		case KindNetNS:
 			err = d.NetNS.Delete(ctx, r.Name)
-		case KindGateway:
-			pid, _ := strconv.Atoi(r.Note)
-			err = d.Gateways.Stop(ctx, id, pid)
-		case KindUplink:
-			// its interfaces went with the gateway namespace; the index is free again
-		case KindView:
-			err = d.dropView(id, r.Name)
 		case KindReadable:
 			err = os.RemoveAll(d.readableDir(id))
 		case KindKubeCerts:
 			err = os.RemoveAll(d.kubeCertDir(id))
-		case KindMasks:
-			d.collect(id) // the last connections, before the gateway's directory goes
-			err = os.RemoveAll(d.maskDir(id))
-			os.RemoveAll(filepath.Join(d.SessionRoot, id, "gateway"))
-			os.RemoveAll(filepath.Join(d.SessionRoot, id, MCPDir))  // the run's generated MCP configuration
-			os.RemoveAll(filepath.Join(d.SessionRoot, id, KubeDir)) // and kubeconfig
-			// the re-staged agent configuration (a writable copy) and tier 1 history go with the
-			// session (design 5.7 items 3 and 4); history above tier 1 lives elsewhere and stays
-			os.RemoveAll(filepath.Join(d.SessionRoot, id, AgentConfigDir))
-			os.RemoveAll(filepath.Join(d.SessionRoot, id, SessionHistoryDir))
+		case KindUplink, KindView, KindMasks:
+			if len(w.stuck) > 0 {
+				continue // still in use
+			}
+			switch r.Kind {
+			case KindUplink:
+				// its interfaces went with the gateway namespace; the index is free again
+			case KindView:
+				err = d.dropView(id, r.Name)
+			case KindMasks:
+				d.collect(id, true) // the last connections, before the gateway's directory goes
+				err = os.RemoveAll(d.maskDir(id))
+				os.RemoveAll(filepath.Join(d.SessionRoot, id, "gateway"))
+				os.RemoveAll(filepath.Join(d.SessionRoot, id, MCPDir))  // the run's generated MCP configuration
+				os.RemoveAll(filepath.Join(d.SessionRoot, id, KubeDir)) // and kubeconfig
+				// the re-staged agent configuration (a writable copy) and tier 1 history go with the
+				// session (design 5.7 items 3 and 4); history above tier 1 lives elsewhere and stays
+				os.RemoveAll(filepath.Join(d.SessionRoot, id, AgentConfigDir))
+				os.RemoveAll(filepath.Join(d.SessionRoot, id, SessionHistoryDir))
+			}
 		default:
 			err = fmt.Errorf("unknown resource kind %q", r.Kind)
 		}
 		to, note := journal.Released, ""
 		if err != nil {
 			to, note = journal.Incomplete, err.Error()
-			d.logf("session %s: teardown-incomplete: %s %s: %v", id, r.Kind, r.Name, err)
+			if r.State == journal.Incomplete && r.Note == note {
+				continue // as at the last try
+			}
+			if !runs {
+				d.logf("session %s: teardown-incomplete: %s %s: %v", id, r.Kind, r.Name, err)
+			}
 		}
 		if err := d.Journal.Mark(id, r.Kind, r.Name, to, note); err != nil {
 			return err
 		}
 	}
+	if len(w.stuck) > 0 {
+		var what []string
+		for k, err := range w.stuck {
+			what = append(what, k+": "+firstLine(err))
+		}
+		sort.Strings(what)
+		if !w.reported {
+			w.reported = true
+			d.audit(id, auditlog.Events, "teardown_incomplete", map[string]any{"end_reason": reason, "resources": what})
+		}
+		return fmt.Errorf("session %s %w (%s)", id, ErrStillRunning, strings.Join(what, "; "))
+	}
 	os.Remove(filepath.Join(d.SessionRoot, id)) // only if empty
 	delete(d.offsets, id)
-	if s, err := d.Journal.Load(id); err == nil && s.Spec != nil && len(s.Spec.Egress.HostEndpoints) > 0 {
+	delete(d.offsets, id+"/broker")
+	if s.Spec != nil && len(s.Spec.Egress.HostEndpoints) > 0 {
 		if err := d.syncHostEndpoints(ctx); err != nil {
 			d.logf("session %s: could not withdraw its host endpoints: %v", id, err)
 		}
@@ -844,7 +1058,7 @@ func (d *Daemon) end(ctx context.Context, id, reason string, failed bool) error 
 			end["end_reason"] = s.EndReason
 		}
 	}
-	d.audit(id, auditlog.Events, "session_end", end)
+	d.audit(id, auditlog.Events, auditlog.SessionEnd, end)
 	_, err = d.Journal.Transition(id, journal.Terminated, "torn down")
 	d.logf("session %s ended: %s", id, reason)
 	return err
@@ -872,25 +1086,75 @@ func (d *Daemon) Heartbeat(id string) error {
 	return nil
 }
 
-// Reap ends every session whose lease or keep-alive limits have expired.
+// Reap ends every session whose lease or keep-alive limits have expired or whose audit log no longer
+// records it, and goes on with the teardowns that have not finished.
 func (d *Daemon) Reap(ctx context.Context) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := d.now()
-	ids := make([]string, 0, len(d.live))
-	for id := range d.live {
-		ids = append(ids, id)
+	d.watchDisk(ctx)
+	for _, id := range slices.Sorted(maps.Keys(d.ending)) {
+		if !d.ending[id].next.After(now) {
+			if err := d.end(ctx, id, "", false); err != nil {
+				d.logf("session %s: %v", id, err)
+			}
+		}
 	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		if ok, why := d.Expiry.Expired(*d.live[id], now); ok {
+	for _, id := range slices.Sorted(maps.Keys(d.live)) {
+		ok, why := d.Expiry.Expired(*d.live[id], now)
+		if lost := d.auditLost(id); lost != "" {
+			ok, why = true, lost
+		}
+		if ok {
 			if err := d.end(ctx, id, why, false); err != nil {
 				d.logf("session %s: reaping: %v", id, err)
 			}
 		}
 	}
+	d.dropInfra()
 	d.renewLeaves(ctx, now)
 	d.restartDependencies(ctx, now)
+}
+
+// InfraUnclaimed is how long an infra credential (a cluster's, an infra token) stays in the broker
+// store for a session that has not started.
+const InfraUnclaimed = time.Hour
+
+// dropInfra deletes the infra credentials whose session is over: each launch stores its own
+// ("infra.<session>.<name>"), for that session alone. One whose session sandboxd does not know is
+// a launch still on its way, or one that stopped before its session started.
+func (d *Daemon) dropInfra() {
+	if d.Broker == nil {
+		return
+	}
+	refs, err := d.Broker.List()
+	if err != nil {
+		d.logf("infra credentials: %v", err)
+		return
+	}
+	now, waiting := d.now(), map[string]time.Time{}
+	for _, ref := range refs {
+		rest, ok := strings.CutPrefix(ref, "infra.")
+		if !ok {
+			continue
+		}
+		id, _, _ := strings.Cut(rest, ".")
+		if s, err := d.Journal.Load(id); err == nil {
+			if s.State != journal.Terminated {
+				continue
+			}
+		} else if first, seen := d.unclaimed[ref]; !seen || now.Sub(first) < InfraUnclaimed {
+			if !seen {
+				first = now
+			}
+			waiting[ref] = first
+			continue
+		}
+		if err := d.Broker.Delete(ref); err != nil {
+			d.logf("infra credential %s: %v", ref, err)
+		}
+	}
+	d.unclaimed = waiting
 }
 
 // Reconcile runs once at start, before any session is accepted: every journaled session that
@@ -906,19 +1170,16 @@ func (d *Daemon) Reconcile(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reading the journal: %w", err)
 	}
-	owned := map[string]bool{}
+	for _, s := range all {
+		if s.State != journal.Terminated {
+			d.contain(ctx, s.ID, "sandboxd restarted", false)
+		}
+	}
+	d.keepReserve() // nothing runs now that could take the space it gives back
 	for _, s := range all {
 		if s.State != journal.Terminated {
 			if err := d.end(ctx, s.ID, "sandboxd restarted", false); err != nil {
-				return fmt.Errorf("session %s: %w", s.ID, err)
-			}
-			if s, err = d.Journal.Load(s.ID); err != nil {
-				return err
-			}
-		}
-		for _, r := range s.Resources {
-			if r.State == journal.Incomplete {
-				owned[r.Kind+"/"+r.Name] = true // recorded already; retried below
+				d.logf("session %s: %v", s.ID, err) // Reap goes on with it
 			}
 		}
 	}
@@ -946,6 +1207,7 @@ func (d *Daemon) Reconcile(ctx context.Context) error {
 	}
 	d.live = map[string]*limits.Times{}
 	d.leaves = map[string]*sessionLeaves{}
+	d.dropInfra()
 	d.ready = true
 	return nil
 }
@@ -956,6 +1218,7 @@ type Summary struct {
 	Name      string        `json:"name"`
 	State     journal.State `json:"state"`
 	EndReason string        `json:"end_reason,omitempty"`
+	Ended     *time.Time    `json:"ended,omitempty"` // when, for a session that has
 }
 
 // List reports every journaled session.
@@ -970,7 +1233,12 @@ func (d *Daemon) List() ([]Summary, error) {
 		if s.Spec != nil {
 			name = s.Spec.Name
 		}
-		out = append(out, Summary{ID: s.ID, Name: name, State: s.State, EndReason: s.EndReason})
+		sum := Summary{ID: s.ID, Name: name, State: s.State, EndReason: s.EndReason}
+		if s.State.Ended() {
+			at := s.Updated
+			sum.Ended = &at
+		}
+		out = append(out, sum)
 	}
 	return out, nil
 }

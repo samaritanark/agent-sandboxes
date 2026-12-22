@@ -31,8 +31,13 @@ const KubeEnv = "SANDBOX_INFRA_KUBE"
 // kubeName is cluster n's gateway name (sessionspec.KubeName).
 func kubeName(n int) string { return fmt.Sprintf("kube-%d.gw.sandbox.internal", n) }
 
+// infraRef is where session keeps the infra credential name in the broker store (cli.InfraRef). It is
+// the session's own: another launch's credential of the same name is another entry, and sandboxd
+// deletes this one when the session ends.
+func infraRef(session, name string) string { return "infra." + session + "." + name }
+
 // kubeRef is cluster n's credential in the broker store (cli.KubeRef).
-func kubeRef(n int) string { return fmt.Sprintf("infra.kube.%d", n) }
+func kubeRef(session string, n int) string { return infraRef(session, fmt.Sprintf("kube.%d", n)) }
 
 // kubeCluster is one cluster for the run (cli.KubeCluster); value is the credential, never sent.
 type kubeCluster struct {
@@ -281,7 +286,7 @@ func kubeEnv(ks []kubeCluster) string {
 }
 
 // pushKube seals each cluster's credential bound to its gateway name, and pushes it.
-func (a *app) pushKube(ep driver.SSHEndpoint, ks []kubeCluster) {
+func (a *app) pushKube(ep driver.SSHEndpoint, session string, ks []kubeCluster) {
 	if len(ks) == 0 {
 		return
 	}
@@ -301,13 +306,13 @@ func (a *app) pushKube(ep driver.SSHEndpoint, ks []kubeCluster) {
 	for i := range ks {
 		k := &ks[i]
 		inject := map[string]string{"token": "bearer", "mtls": "mtls"}[k.Auth]
-		sealed, err := brokerseal.SealBound(key, kubeRef(i), k.value, brokerseal.Binding{Hosts: []string{kubeName(i)}, Inject: inject})
+		sealed, err := brokerseal.SealBound(key, kubeRef(session, i), k.value, brokerseal.Binding{Hosts: []string{kubeName(i)}, Inject: inject})
 		brokerseal.Wipe(k.value)
 		k.value = nil
 		if err != nil {
 			a.die("%v", err)
 		}
-		if err := a.sandboxd(ep, bytes.NewReader(sealed), "broker-put", kubeRef(i)); err != nil {
+		if err := a.sandboxd(ep, bytes.NewReader(sealed), "broker-put", kubeRef(session, i)); err != nil {
 			a.die("could not store cluster %s's credential in the sandbox VM: %v", k.Context, err)
 		}
 	}

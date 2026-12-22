@@ -147,9 +147,15 @@ func TestAttachOverSocket(t *testing.T) {
 	if l := line(); l != "started" {
 		t.Fatalf("%q", l)
 	}
-	fmt.Fprintln(inW, "size")
-	if l := line(); l != "80x24" {
-		t.Errorf("first size %q", l)
+	// the stand-in says "started" from within Exec, before sandboxd can set the size
+	first := ""
+	for i := 0; i < 100 && (first == "" || first == "0x0"); i++ {
+		time.Sleep(5 * time.Millisecond)
+		fmt.Fprintln(inW, "size")
+		first = line()
+	}
+	if first != "80x24" {
+		t.Errorf("first size %q", first)
 	}
 	resize <- [2]uint16{132, 40}
 	time.Sleep(100 * time.Millisecond)

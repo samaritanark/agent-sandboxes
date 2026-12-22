@@ -28,7 +28,10 @@ type fakeSessions struct {
 	allowed    []string
 	allowErr   error
 	attachErr  error
+	ended      []EndedSession
 }
+
+func (f *fakeSessions) Ended() ([]EndedSession, error) { return f.ended, f.listErr }
 
 func (f *fakeSessions) Start(s *sessionspec.Spec) error {
 	f.started = append(f.started, s)

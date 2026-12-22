@@ -298,11 +298,13 @@ func TestRunPushesInfraTokens(t *testing.T) {
 	if r.rc != 0 || !strings.Contains(r.out, "==> Sealing this launch's infra tokens for the sandbox VM: INFRA_TOKEN_vault\n") {
 		t.Fatalf("%+v", r)
 	}
-	if !reflect.DeepEqual(tr.ctl, [][]string{{"ctl", "broker-put", "infra.INFRA_TOKEN_vault"}}) {
+	// under the session's own name, which the run is told
+	if len(tr.ctl) != 1 || len(tr.ctl[0]) != 3 || infraRE.ReplaceAllString(tr.ctl[0][2], "") != "INFRA_TOKEN_vault" ||
+		!strings.Contains(strings.Join(tr.runs[len(tr.runs)-1], " "), SessionIDEnv+"="+strings.Split(tr.ctl[0][2], ".")[1]) {
 		t.Fatalf("ctl %q", tr.ctl)
 	}
 	key, _ := k.Load()
-	v, b, bound, err := brokerseal.OpenBound(key, "infra.INFRA_TOKEN_vault", tr.ctlIn[0])
+	v, b, bound, err := brokerseal.OpenBound(key, tr.ctl[0][2], tr.ctlIn[0])
 	if err != nil || string(v) != "hvs.secret" || !bound || strings.Join(b.Hosts, ",") != "vault.corp.example" || b.Inject != "bearer" {
 		t.Errorf("%q %+v %v %v", v, b, bound, err)
 	}

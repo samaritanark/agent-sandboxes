@@ -132,7 +132,7 @@ func TestRunDeclaresHostEndpoints(t *testing.T) {
 		t.Error("vm stop left endpoints open")
 	}
 
-	// nothing of this machine's: nothing declared, no session ID
+	// nothing of this machine's: nothing declared
 	d.State = driver.Running
 	env.Kubectl = func(args []string) ([]byte, string, error) {
 		return view("eks", "https://api.example.com", map[string]any{"token": "t"}, nil), "", nil
@@ -141,7 +141,7 @@ func TestRunDeclaresHostEndpoints(t *testing.T) {
 	env.Transport = tr2
 	d.history = nil
 	if Run(context.Background(), []string{"run", "--tier", "3", "--infra-kubeconfig", "/k/b.yaml"}, env) != 0 || len(d.history) != 0 ||
-		strings.Contains(strings.Join(tr2.runs[len(tr2.runs)-1], " "), SessionIDEnv) || tr2.lists != 0 {
+		strings.Contains(strings.Join(tr2.runs[len(tr2.runs)-1], " "), HostEndpointsEnv) || tr2.lists != 0 {
 		t.Errorf("declared %v, run %q", d.declared, tr2.runs)
 	}
 

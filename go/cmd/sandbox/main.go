@@ -66,7 +66,7 @@ func main() {
 	tty := ttyIs(os.Stdin)
 	os.Exit(app.Run(context.Background(), os.Args[1:], app.Env{
 		Driver: d, Transport: tr, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
-		StdinTTY: tty, StateDir: state, User: name,
+		StdinTTY: tty, StateDir: state, User: name, Getenv: os.Getenv,
 		HostVersion: version, FetchImage: fetchImage(state),
 		Install:   installDeps(home),
 		BrokerKey: brokerkey.Default(state), SecretsDir: os.Getenv("SANDBOX_SECRETS_DIR"), Home: home,

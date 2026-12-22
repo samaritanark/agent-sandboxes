@@ -247,6 +247,10 @@ func (c Config) refusedFilters(direct bool) []obj {
 	return []obj{c.authzFilter(), {"name": "envoy.filters.network.tcp_proxy", "typed_config": typed("envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy", tcp)}}
 }
 
+// logOnConnect has a connection logged when it is made as well as when it ends: one that stays open,
+// or that the session's end cuts, is on record too.
+var logOnConnect = obj{"flush_access_log_on_connected": true}
+
 // accessLog adds the connection log to a tcp_proxy's config.
 func (c Config) accessLog(tcp obj, refused bool) {
 	if c.AccessLog == "" {
@@ -255,7 +259,7 @@ func (c Config) accessLog(tcp obj, refused bool) {
 	f := obj{
 		"start": "%START_TIME%", "sni": "%REQUESTED_SERVER_NAME%", "port": "%DOWNSTREAM_LOCAL_PORT%",
 		"upstream": "%UPSTREAM_HOST%", "sent": "%BYTES_SENT%", "received": "%BYTES_RECEIVED%",
-		"duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%",
+		"duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%", "log": "%ACCESS_LOG_TYPE%",
 	}
 	if refused {
 		f = obj{"start": "%START_TIME%", "sni": "%REQUESTED_SERVER_NAME%", "port": "%DOWNSTREAM_LOCAL_PORT%", "refused": true}
@@ -263,6 +267,9 @@ func (c Config) accessLog(tcp obj, refused bool) {
 	tcp["access_log"] = []obj{{"name": "envoy.access_loggers.file", "typed_config": typed("envoy.extensions.access_loggers.file.v3.FileAccessLog", obj{
 		"path": c.AccessLog, "log_format": obj{"json_format": f},
 	})}}
+	if !refused {
+		tcp["access_log_options"] = logOnConnect
+	}
 }
 
 // depListener forwards the agent's connections on the dependency's port to the dependency.
@@ -272,9 +279,10 @@ func (c Config) depListener(d Dep) obj {
 		tcp["access_log"] = []obj{{"name": "envoy.access_loggers.file", "typed_config": typed("envoy.extensions.access_loggers.file.v3.FileAccessLog", obj{
 			"path": c.AccessLog, "log_format": obj{"json_format": obj{
 				"start": "%START_TIME%", "dependency": d.Name, "port": "%DOWNSTREAM_LOCAL_PORT%",
-				"sent": "%BYTES_SENT%", "received": "%BYTES_RECEIVED%", "duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%",
+				"sent": "%BYTES_SENT%", "received": "%BYTES_RECEIVED%", "duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%", "log": "%ACCESS_LOG_TYPE%",
 			}},
 		})}}
+		tcp["access_log_options"] = logOnConnect
 	}
 	return obj{
 		"name":          "dep_" + d.Name,
@@ -323,7 +331,7 @@ func (c Config) directAccessLog(tcp obj, refused bool) {
 	f := obj{
 		"start": "%START_TIME%", "destination": "%DOWNSTREAM_LOCAL_ADDRESS%",
 		"upstream": "%UPSTREAM_HOST%", "sent": "%BYTES_SENT%", "received": "%BYTES_RECEIVED%",
-		"duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%",
+		"duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%", "log": "%ACCESS_LOG_TYPE%",
 	}
 	if refused {
 		f = obj{"start": "%START_TIME%", "destination": "%DOWNSTREAM_LOCAL_ADDRESS%", "refused": true}
@@ -331,6 +339,9 @@ func (c Config) directAccessLog(tcp obj, refused bool) {
 	tcp["access_log"] = []obj{{"name": "envoy.access_loggers.file", "typed_config": typed("envoy.extensions.access_loggers.file.v3.FileAccessLog", obj{
 		"path": c.AccessLog, "log_format": obj{"json_format": f},
 	})}}
+	if !refused {
+		tcp["access_log_options"] = logOnConnect
+	}
 }
 
 func (c Config) listener(link Link, port int) (obj, error) {

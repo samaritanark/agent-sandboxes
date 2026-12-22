@@ -3,6 +3,10 @@ package broker
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -129,6 +133,59 @@ func TestRawStreams(t *testing.T) {
 		if o.Refuse || o.RawStream != c.raw {
 			t.Errorf("%s %s: %+v", c.host, c.upgrade, o)
 		}
+	}
+}
+
+// TestUpgradeOnlyWhereStreaming: an upgrade header does not take a cluster write past the check of
+// its body.
+func TestUpgradeOnlyWhereStreaming(t *testing.T) {
+	s := set(t)
+	for p, ok := range map[string]bool{"/api/v1/namespaces/a/pods": false, "/api/v1/namespaces/a/pods/p/exec?command=x": true,
+		"/api/v1/namespaces/a/pods/p/attach": true, "/api/v1/namespaces/a/pods/p/portforward": true, "/api/v1/namespaces/a/pods/exec": false,
+		"/apis/apps/v1/namespaces/a/deployments": false, "/x/api/v1/namespaces/a/pods/p/exec": false, "/api/v1/nodes/n/proxy/run/a/b/exec": false} {
+		for _, up := range []string{"websocket", "SPDY/3.1"} {
+			o := s.Decide(Request{Host: "kube-0.gw.sandbox.internal", Path: p, Headers: hdr("authorization", "Bearer "+phK, "connection", "Upgrade", "upgrade", up)})
+			if o.Refuse == ok || o.RawStream != ok {
+				t.Errorf("%s %s: %+v", up, p, o)
+			}
+		}
+	}
+}
+
+// TestReflectedForms: a value that comes back encoded, alone or inside a longer encoded text, is
+// taken out in every form.
+func TestReflectedForms(t *testing.T) {
+	const v = "to/ken+with\"every-kind_0123456789"
+	ph := "sbxph_" + strings.Repeat("Z", 43)
+	s, err := NewSet([]Binding{{Ref: "r", Hosts: []string{"a.example"}, Inject: "bearer", Placeholder: ph, Value: v}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.StdEncoding.EncodeToString
+	js, _ := json.Marshal(map[string]string{"k": v})
+	forms := []string{v, string(js), strings.ReplaceAll(string(js), "/", `\/`), hex.EncodeToString([]byte(v)), url.QueryEscape(v)}
+	for _, before := range []string{"", "u", "u:", "me:", "Bearer "} {
+		for _, after := range []string{"", "x", "\r\n", "and more"} {
+			forms = append(forms, b64([]byte(before+v+after)), base64.URLEncoding.EncodeToString([]byte(before+v+after)))
+		}
+	}
+	for _, f := range forms {
+		sc := NewScrubber(s.Reflections())
+		out := string(append(sc.Write([]byte("<"+f+">")), sc.Close()...))
+		if sc.Hits == 0 || !strings.Contains(out, ph) {
+			t.Errorf("%q came through as %q", f, out)
+		}
+	}
+	if insideBase64("short") != nil {
+		t.Error("a short value's fragments would match ordinary text")
+	}
+}
+
+// TestOwnCredentialBeside: another credential in a request with the placeholder is taken out.
+func TestOwnCredentialBeside(t *testing.T) {
+	o := set(t).Decide(Request{Host: "api.github.com", Path: "/", Headers: hdr("authorization", "Bearer "+phGH, "x-api-key", "own", "cookie", "c")})
+	if o.Refuse || !o.Injected || !slices.Contains(o.RemoveHeaders, "x-api-key") || slices.Contains(o.RemoveHeaders, "authorization") || slices.Contains(o.RemoveHeaders, "cookie") {
+		t.Errorf("%+v", o)
 	}
 }
 

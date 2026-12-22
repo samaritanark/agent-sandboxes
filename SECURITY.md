@@ -54,8 +54,10 @@ timelines, but URGENT reports get prioritized.
 
 Dependabot watches GitHub Actions versions and the Dockerfile base
 image; Trivy scans the working tree on every push and weekly for
-misconfigurations, secrets, and known CVEs. Findings surface in the
-repository's "Security" tab.
+misconfigurations, secrets, and known CVEs. Findings are printed in the
+workflow's job log; they do not fail the build. The Go module and the
+appliance image's pinned inputs (`image/artifacts.lock`,
+`image/packages.*.lock`) are updated by hand.
 
 CI does not currently build and scan the agent container images
 themselves; they are built in the appliance VM with `sandbox rebuild`.

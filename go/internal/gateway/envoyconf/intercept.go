@@ -196,6 +196,10 @@ func routes(rules []l7.Rule) ([]obj, error) {
 		}
 		return nil
 	}
+	if len(rules) > 0 {
+		out = append(out, obj{"name": "refused:encoding", "match": obj{"prefix": "/", "headers": []obj{{"name": ":path", "string_match": obj{"safe_regex": obj{"regex": encodedPlain}}}}},
+			"direct_response": obj{"status": 403, "body": refusedBody}})
+	}
 	hasAllow := false
 	for _, pass := range []string{l7.Deny, l7.Allow} {
 		for i, r := range rules {
@@ -218,7 +222,10 @@ func routes(rules []l7.Rule) ([]obj, error) {
 
 // virtualHosts makes the authority the connection's own name: an exact name's host takes only that
 // authority; a wildcard's takes a single label under it, except names intercepted on their own.
-func virtualHosts(ic Intercept, port int, exactNames []string, rs []obj) []obj {
+//
+// The connection check decided on the connection's name; under a wildcard a request can name a
+// sibling, so the block list is applied to the authority here.
+func virtualHosts(ic Intercept, port int, exactNames, block []string, rs []obj) []obj {
 	domains := []string{fmt.Sprintf("%s:%d", ic.Name, port)}
 	if port == 443 {
 		domains = append(domains, ic.Name)
@@ -241,6 +248,12 @@ func virtualHosts(ic Intercept, port int, exactNames []string, rs []obj) []obj {
 					"string_match": obj{"safe_regex": obj{"regex": `(?i)^` + regexp.QuoteMeta(e) + portRE + "$"}}}}}))
 			}
 		}
+		for i, b := range block {
+			if re := blockedRE(b); re != "" {
+				guard = append(guard, obj{"name": fmt.Sprintf("blocked:%d", i), "match": obj{"prefix": "/", "headers": []obj{{"name": ":authority",
+					"string_match": obj{"safe_regex": obj{"regex": "(?i)^" + re + `(:\d+)?$`}}}}}, "direct_response": obj{"status": 403, "body": refusedBody}})
+			}
+		}
 		rs = append(guard, rs...)
 	}
 	return []obj{
@@ -248,6 +261,28 @@ func virtualHosts(ic Intercept, port int, exactNames []string, rs []obj) []obj {
 		{"name": "misdirected", "domains": []string{"*"}, "routes": []obj{misdirected("misdirected", obj{"prefix": "/"})}},
 	}
 }
+
+// blockedRE is a block list entry as an RE2 expression over a host name, as egressmatch.Blocked
+// reads it.
+func blockedRE(entry string) string {
+	p := egressmatch.Normalize(entry)
+	switch {
+	case p == "":
+		return ""
+	case strings.HasPrefix(p, "*."):
+		return `(.*\.)?` + regexp.QuoteMeta(p[2:])
+	case strings.HasPrefix(p, "*"):
+		return ".*" + regexp.QuoteMeta(p[1:])
+	case strings.HasSuffix(p, ".*"):
+		return regexp.QuoteMeta(p[:len(p)-2]) + `(\..*)?`
+	}
+	return regexp.QuoteMeta(p)
+}
+
+// encodedPlain matches a path with a character percent-encoded that needs no encoding (a letter, a
+// digit, "-", ".", "_", "~"). No client writes one; the server reads it as the character, and a
+// rule's pattern would not.
+const encodedPlain = `^[^?]*%(2[dDeE]|3[0-9]|[46][1-9a-fA-F]|[57][0-9aA]|5[fF]|7[eE]).*$`
 
 // interceptChain is the filter chain for one intercepted name on one listener.
 func (c Config) interceptChain(link Link, ic Intercept, port int) (obj, error) {
@@ -277,7 +312,7 @@ func (c Config) interceptChain(link Link, ic Intercept, port int) (obj, error) {
 		"upgrade_configs":                  upgrades,
 		"route_config": obj{
 			"name":          "intercepted",
-			"virtual_hosts": virtualHosts(ic, port, exact, rs),
+			"virtual_hosts": virtualHosts(ic, port, exact, link.BlockDomains, rs),
 			// the gateway inspects messages, so none are compressed per message
 			"request_headers_to_remove": []string{"sec-websocket-extensions"},
 		},
@@ -294,9 +329,10 @@ func (c Config) interceptChain(link Link, ic Intercept, port int) (obj, error) {
 				"start": "%START_TIME%", "sni": "%REQUESTED_SERVER_NAME%", "port": "%DOWNSTREAM_LOCAL_PORT%", "intercepted": true,
 				"method": "%REQ(:METHOD)%", "authority": "%REQ(:AUTHORITY)%", "path": "%PATH(NQ)%", "status": "%RESPONSE_CODE%",
 				"rule": "%ROUTE_NAME%", "upstream": "%UPSTREAM_HOST%", "sent": "%BYTES_SENT%", "received": "%BYTES_RECEIVED%",
-				"duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%",
+				"duration_ms": "%DURATION%", "flags": "%RESPONSE_FLAGS%", "log": "%ACCESS_LOG_TYPE%",
 			}},
 		})}}
+		hcm["access_log_options"] = obj{"flush_access_log_on_new_request": true} // and at its end
 	}
 	return obj{
 		"name": "intercept:" + ic.Name,

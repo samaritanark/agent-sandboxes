@@ -52,8 +52,9 @@ into the sandbox VM, the session works on that copy, and changes come back:
 - while you are attached, every few seconds, the agent's changes come back to your repository;
 - when the session ends, a last pass brings back the rest. `run` says how many files came back.
 
-Changes that could run code on your machine (git config, hooks, `.gitattributes` filters, and the
-like) are not applied: they are **withheld** for you to review, and so is a file both sides changed
+Changes to files known to run code on your machine by themselves (git config, hooks,
+`.gitattributes` filters, editor and agent configuration, and the
+[like](../explanation/security-model.md#the-sync-gate)) are not applied: they are **withheld** for you to review, and so is a file both sides changed
 (a conflict). The session's end reports how many; review them with:
 
 ```bash

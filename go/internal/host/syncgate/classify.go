@@ -44,6 +44,7 @@ type Host struct {
 type Repo struct {
 	MaskedPaths []string // the repo's masked_paths: entries (a trailing / is a directory)
 	HooksPath   string   // the host repo's effective core.hooksPath, relative to the repo, if inside it
+	HostExec    []string // files in the repo the host's git runs or reads its configuration from (RepoHostExec)
 	ExecVectors []string // the team overlay's additions to the exec-vector list (OverlayExecVectors)
 }
 
@@ -181,8 +182,11 @@ var gitNeverIn = map[string]bool{"FETCH_HEAD": true, "ORIG_HEAD": true, "logs": 
 //
 // Agent project config that can run commands on the host (5.6.2 rule 2's "equivalents for the
 // other supported agents", researched 2026-11-25):
-//   - Claude Code: .claude/settings*.json and .claude/hooks/ (below), and .mcp.json (project MCP
-//     servers launch programs). code.claude.com/docs/en/claude-directory
+//   - Claude Code: .claude/ (settings and hooks run commands; skills, commands, and agents carry
+//     scripts and commands it runs as they load, and permissions), except what is only instructions
+//     (claudeOpen), and .mcp.json (project MCP servers launch programs).
+//     code.claude.com/docs/en/claude-directory
+//   - .agents/ (skills, read by Codex and others).
 //   - Codex CLI: .codex/ (config.toml with hooks and mcp_servers, hooks.json, rules), loaded from
 //     every level between the root and the working directory. developers.openai.com/codex/config-advanced
 //   - Copilot CLI: .github/hooks/*.json, .github/copilot/settings*.json (inline hooks), .mcp.json
@@ -196,14 +200,29 @@ var gitNeverIn = map[string]bool{"FETCH_HEAD": true, "ORIG_HEAD": true, "logs": 
 //
 // Instruction files (AGENTS.md, CLAUDE.md) run nothing and stay ordinary content.
 var execDirs = []string{".vscode", ".idea", ".devcontainer", ".husky", ".githooks", ".mise",
-	".codex", ".grok", ".opencode", ".cursor"}
-var execFiles = []string{".gitmodules", ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml",
-	"lefthook-local.yml", "lefthook-local.yaml", ".lfsconfig", ".envrc", ".tool-versions", "mise.toml",
-	".mise.toml", "mise.local.toml", ".mise.local.toml", ".mcp.json", "opencode.json", "opencode.jsonc"}
+	".codex", ".grok", ".opencode", ".cursor", ".agents", ".gemini", ".windsurf", ".kiro", ".amazonq", ".zed", ".fleet"}
+var execFiles = []string{".gitmodules", ".pre-commit-config.yaml", ".overcommit.yml", ".lfsconfig", ".envrc",
+	".tool-versions", ".mcp.json", "opencode.json", "opencode.jsonc", ".exrc", ".vimrc", ".nvimrc", ".nvim.lua"}
+
+// execFile is a file name that is an exec vector by its form: lefthook's and mise's configuration
+// under every name they read, and a VS Code workspace (settings and tasks).
+func (h Host) execFile(key string) bool {
+	for _, p := range []string{"lefthook.", "lefthook-local.", ".lefthook"} {
+		if strings.HasPrefix(key, h.key(p)) {
+			return true
+		}
+	}
+	mise := strings.HasPrefix(key, h.key("mise.")) || strings.HasPrefix(key, h.key(".mise."))
+	return mise && strings.HasSuffix(key, h.key(".toml")) || strings.HasSuffix(key, h.key(".code-workspace"))
+}
+
+// claudeOpen are the entries of .claude/ that are ordinary content: instructions, and the work
+// trees Claude Code makes there (what is below one is classified by its own path).
+var claudeOpen = []string{"CLAUDE.md", "rules", "worktrees"}
 
 // execUnderGithub are .github/<name> entries that are exec vectors (Copilot CLI): directories, and
 // the one file.
-var execUnderGithub = []string{"hooks", "copilot", "mcp.json"}
+var execUnderGithub = []string{"hooks", "copilot", "mcp.json", "skills", "agents"}
 
 // Classify decides what happens to a VM-origin change at path p in the work tree.
 func Classify(p string, h Host, r Repo) (Class, error) {
@@ -248,15 +267,25 @@ func Classify(p string, h Host, r Repo) (Class, error) {
 				return Quarantine, nil
 			}
 		}
-		if eq(i, ".claude") && i+1 < len(parts) {
-			next := keys[i+1]
-			if next == h.key("hooks") || strings.HasPrefix(next, h.key("settings")) && strings.HasSuffix(next, h.key(".json")) {
+		if eq(i, ".claude") {
+			open := false
+			for _, n := range claudeOpen {
+				// the entry itself (a link in a directory's place) is not content
+				open = open || i+1 < len(parts) && eq(i+1, n) && (i+2 < len(parts) || n == "CLAUDE.md")
+			}
+			if !open {
 				return Quarantine, nil
 			}
 		}
+		if eq(i, "mise") && i+1 < len(parts) && (strings.HasPrefix(keys[i+1], h.key("config")) || i > 0 && eq(i-1, ".config")) {
+			return Quarantine, nil
+		}
 	}
-	for i := 0; i+1 < len(parts); i++ {
+	for i := range parts {
 		if eq(i, ".github") {
+			if i+1 == len(parts) {
+				return Quarantine, nil // a link or a file in the directory's place
+			}
 			for _, n := range execUnderGithub {
 				if eq(i+1, n) {
 					return Quarantine, nil
@@ -270,14 +299,23 @@ func Classify(p string, h Host, r Repo) (Class, error) {
 			return Quarantine, nil
 		}
 	}
-	if strings.HasPrefix(keys[last], h.key(".lefthook")) {
+	if h.execFile(keys[last]) {
+		return Quarantine, nil
+	}
+	// git takes a directory with HEAD, objects, and refs for a repository and runs what its config
+	// names (core.fsmonitor), with no .git in the path. Without its HEAD it is none. (At the root
+	// .git comes first.)
+	if last > 0 && eq(last, "HEAD") {
 		return Quarantine, nil
 	}
 	if overlayExec(keys, h, r.ExecVectors) {
 		return Quarantine, nil
 	}
-	if r.HooksPath != "" {
-		hp := strings.Split(strings.Trim(r.HooksPath, "/"), "/")
+	for _, prot := range append([]string{r.HooksPath}, r.HostExec...) {
+		if prot == "" {
+			continue
+		}
+		hp := strings.Split(strings.Trim(prot, "/"), "/")
 		if len(hp) <= len(parts) {
 			match := true
 			for i, c := range hp {

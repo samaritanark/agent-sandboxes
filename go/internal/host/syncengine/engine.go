@@ -57,6 +57,8 @@ type State struct {
 	// host's own copy never crosses; see place)
 	Placed map[string]string `json:"placed,omitempty"`
 	Git    GitState          `json:"git"`
+	// Unseen is the host versions the last launch's checks did not see (noteUnseen).
+	Unseen map[string]string `json:"unseen,omitempty"`
 	// Copy is the epoch of the VM copy this state was made against (Engine.Copy).
 	Copy string `json:"copy,omitempty"`
 }
@@ -83,6 +85,8 @@ type Engine struct {
 	// copy, so without it an exception or setting a session's agent wrote there, though it never
 	// reached the host, would loosen the next launch. The pass fails when it cannot. A live pass
 	// leaves it off: the gates have run, and the agent would find its edits undone as it works.
+	// Being the launch's pass, it also fails when a file that crossed before it was masked cannot be
+	// taken out of the VM (unshare), and records what the gates will not see (noteUnseen).
 	RestorePolicy bool
 
 	// CacheFile keeps the host fingerprint cache across runs ("" keeps it for this Engine only), so
@@ -92,14 +96,21 @@ type Engine struct {
 	cache       syncproto.FPCache // host fingerprints by stat data
 	cacheLoaded bool
 	cacheSaved  time.Time
-	noted       map[string]bool // notes already made (note)
-	notes       []string        // the pass's notes from note
+	hostExec    []string // syncgate.RepoHostExec, read again every hostExecEvery
+	hostExecAt  time.Time
+	moved       []syncgate.RefDecision // the pass's branch updates applied to the host
+	noted       map[string]bool        // notes already made (note)
+	notes       []string               // the pass's notes from note
 
 	// the pass's masked paths the host has as files, and their committed versions from the host's
 	// index (readPlaced)
 	placeWant map[string]bool
 	placeBlob map[string]placedBlob
 }
+
+// hostExecEvery is how long a live sync uses the host's git configuration as it read it: the VM
+// cannot change it, and each reading costs two git commands.
+const hostExecEvery = 10 * time.Second
 
 // cacheSaveEvery is how often a live sync writes its fingerprint cache (and at its end).
 const cacheSaveEvery = 30 * time.Second
@@ -161,7 +172,7 @@ func IdleInterval(last, base, max time.Duration, moved bool) time.Duration {
 
 func (e *Engine) load() (State, error) {
 	fresh := func() State {
-		return State{Base: map[string]string{}, Withheld: map[string]string{}, Placed: map[string]string{}, Copy: e.Copy}
+		return State{Unseen: map[string]string{}, Base: map[string]string{}, Withheld: map[string]string{}, Placed: map[string]string{}, Copy: e.Copy}
 	}
 	s := fresh()
 	b, err := os.ReadFile(e.StateFile)
@@ -182,6 +193,9 @@ func (e *Engine) load() (State, error) {
 	}
 	if s.Withheld == nil {
 		s.Withheld = map[string]string{}
+	}
+	if s.Unseen == nil {
+		s.Unseen = map[string]string{}
 	}
 	if s.Placed == nil {
 		s.Placed = map[string]string{}
@@ -220,7 +234,11 @@ func (e *Engine) gitPhase(state *State, vm map[string]string, rules syncgate.Rep
 			vmGit[p] = f
 		}
 	}
-	return e.syncGit(hg, repo, state, hg.scan(&e.cache), vmGit, rules, rep)
+	e.moved = nil
+	if err := e.syncGit(hg, repo, state, hg.scan(&e.cache), vmGit, rules, rep); err != nil {
+		return err
+	}
+	return e.showCarried(repo, *state, vm, rules, rep)
 }
 
 // inGit is a path the work-tree sync leaves to the git rules.
@@ -337,7 +355,13 @@ func (e *Engine) sync() (rep Report, err error) {
 	if err != nil {
 		return rep, fmt.Errorf("cannot read the repository's hooks directory, so nothing is synced: %w", err)
 	}
-	rules := syncgate.Repo{MaskedPaths: masks, HooksPath: hooks, ExecVectors: e.ExecVectors}
+	if e.hostExecAt.IsZero() || time.Since(e.hostExecAt) > hostExecEvery {
+		if e.hostExec, err = syncgate.RepoHostExec(e.Repo); err != nil {
+			return rep, fmt.Errorf("cannot read what the repository's git configuration runs, so nothing is synced: %w", err)
+		}
+		e.hostExecAt = time.Now()
+	}
+	rules := syncgate.Repo{MaskedPaths: masks, HooksPath: hooks, HostExec: e.hostExec, ExecVectors: e.ExecVectors}
 	root, err := os.OpenRoot(e.Repo)
 	if err != nil {
 		return rep, err
@@ -391,9 +415,7 @@ func (e *Engine) sync() (rep Report, err error) {
 				c, got, err := e.fromVM(p, v, b)
 				if errors.Is(err, errTooLarge) {
 					state.Withheld[p] = v
-					continue
-				}
-				if err != nil {
+				} else if err != nil {
 					return rep, err
 				}
 				if c != nil && e.Store != nil {
@@ -406,6 +428,15 @@ func (e *Engine) sync() (rep Report, err error) {
 					rep.Quarantined = append(rep.Quarantined, p)
 				}
 			}
+			if b != "" || v != "" && v == h && v != state.Placed[p] {
+				if err := e.unshare(root, state, vm, p, &rep); err != nil {
+					return rep, err
+				}
+			}
+			continue
+		}
+		if !e.RestorePolicy && v == b && h != b && state.Unseen[p] == h {
+			rep.Unsynced = append(rep.Unsynced, p+": the VM's copy had something else there when this session's checks ran, so they did not see your version; it goes to the VM at the next launch")
 			continue
 		}
 		switch {
@@ -426,6 +457,8 @@ func (e *Engine) sync() (rep Report, err error) {
 			if fp == h { // otherwise the VM path changed meanwhile: next round
 				setBase(state, p, h)
 				rep.ToVM = append(rep.ToVM, p)
+			} else if fp != "" && e.RestorePolicy {
+				rep.Unsynced = append(rep.Unsynced, p+": the VM's copy has something else there")
 			}
 		case h == b: // VM only
 			if withheld(state, p, v) {
@@ -504,8 +537,54 @@ func (e *Engine) sync() (rep Report, err error) {
 			e.save(state) // what was held stays noted, so the next try does not hold it again
 			return rep, err
 		}
+		e.noteUnseen(state, host, vm, rules, rep)
 	}
 	return rep, e.save(state)
+}
+
+// unshare takes out of the VM a file that crossed before its path was masked: a mask hides a path
+// by never sending it, and the guest's own file covers are not a boundary (under Kata it does not
+// see them). The agent's version of such a file goes too, once held: it can have the host's
+// content in it. A file the agent makes at a masked path afterwards is its own and stays.
+func (e *Engine) unshare(root *os.Root, state State, vm map[string]string, p string, rep *Report) error {
+	v := vm[p]
+	fp, err := e.toVM(root, p, "", v)
+	if err == nil && fp != "" {
+		err = &vmRefusal{p + " changed in the VM while it was being removed"}
+	}
+	var r *vmRefusal
+	if errors.As(err, &r) && !e.RestorePolicy {
+		rep.Unsynced = append(rep.Unsynced, fmt.Sprintf("%s is masked now, but the copy the VM already had is still there: %v", p, err))
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s is masked, but the copy the VM already had could not be removed: %w", p, err)
+	}
+	setBase(state, p, "")
+	delete(state.Withheld, p)
+	delete(vm, p) // place may put git's version there
+	if v != "" {
+		rep.ToVM = append(rep.ToVM, p)
+	}
+	return nil
+}
+
+// noteUnseen records, at a launch, the host's files the VM's copy has something else in place of:
+// the secret gate scans that copy, so it does not see them, and an agent that takes the other thing
+// away later must not be sent the host's version by the live sync (sync).
+func (e *Engine) noteUnseen(state State, host, vm map[string]string, rules syncgate.Repo, rep Report) {
+	clear(state.Unseen)
+	same := map[string]bool{}
+	for _, ps := range [][]string{rep.ToVM, rep.ToHost, rep.Restored} {
+		for _, p := range ps {
+			same[p] = true
+		}
+	}
+	for p, h := range host {
+		if h != vm[p] && h != state.Base[p] && !same[p] && !syncgate.IsMasked(p, e.Host, rules) {
+			state.Unseen[p] = h
+		}
+	}
 }
 
 // restorePolicy makes the VM's policy files the host's (Engine.RestorePolicy). What it replaces

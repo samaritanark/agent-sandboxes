@@ -2,7 +2,8 @@
 // lines under /var/lib/sandbox/logs/<session>/, which the host pulls (5.1.5). Every record carries
 // the session ID and a monotonic sequence number per file, so the host can record any gap as an
 // audit_gap event. Files are capped: past the cap one audit_truncated record is written and
-// nothing more, so a session cannot fill the VM's disk through its own log.
+// nothing more but the session's end, so a session cannot fill the VM's disk through its own log;
+// sandboxd ends a session whose log is full (Full) or cannot be written.
 //
 // Records never hold credential values or placeholders, query strings, or headers; the gateway's
 // connection log they are made from carries none (envoyconf), and sandboxd's own records name
@@ -26,8 +27,16 @@ import (
 // Root is where session logs live in the VM.
 const Root = "/var/lib/sandbox/logs"
 
-// MaxFileBytes caps one log file.
-const MaxFileBytes = 64 << 20
+// MaxFileBytes caps one log file; the host's copy may grow to more (auditpull.MaxFile).
+const MaxFileBytes = 192 << 20
+
+// MaxRecord is one record's size at most, below what the host accepts (auditpull.MaxLine): of a
+// larger one only the scalar fields are kept, clipped. MaxField is where Flow and BrokerEvent clip
+// a field the agent chooses (a path, a host header).
+const (
+	MaxRecord = 48 << 10
+	MaxField  = 1 << 10
+)
 
 // The files of a session log.
 const (
@@ -47,6 +56,7 @@ type File struct {
 	seq       uint64
 	size      int64
 	truncated bool
+	torn      bool // the file's last line has no end (a write that failed part way)
 	now       func() time.Time
 }
 
@@ -82,6 +92,11 @@ func Open(root, session, name string) (*File, error) {
 		if err := sc.Err(); err != nil {
 			return nil, fmt.Errorf("auditlog: reading %s: %w", f.path, err)
 		}
+		if st, err := r.Stat(); err == nil && st.Size() > 0 {
+			var b [1]byte
+			_, err := r.ReadAt(b[:], st.Size()-1)
+			f.torn = err == nil && b[0] != '\n'
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -93,22 +108,36 @@ func Open(root, session, name string) (*File, error) {
 func (f *File) Append(typ string, fields map[string]any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.truncated {
+	if f.truncated && typ != SessionEnd {
 		return nil
 	}
 	rec := map[string]any{}
 	for k, v := range fields {
 		rec[k] = v
 	}
-	f.seq++
-	rec["seq"], rec["session"], rec["time"], rec["type"] = f.seq, f.session, f.now().Format(time.RFC3339Nano), typ
+	seq, truncated := f.seq+1, f.truncated
+	rec["seq"], rec["session"], rec["time"], rec["type"] = seq, f.session, f.now().Format(time.RFC3339Nano), typ
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
-	if f.size+int64(len(b))+1 > f.max {
-		f.truncated = true
-		b, _ = json.Marshal(map[string]any{"seq": f.seq, "session": f.session, "time": f.now().Format(time.RFC3339Nano),
+	if len(b) > MaxRecord {
+		for k, v := range rec {
+			switch v.(type) {
+			case string, bool, int, int64, uint64, float64:
+			default:
+				delete(rec, k)
+			}
+		}
+		clip(rec)
+		rec["clipped"] = true
+		if b, err = json.Marshal(rec); err != nil {
+			return err
+		}
+	}
+	if f.size+int64(len(b))+1 > f.max && typ != SessionEnd {
+		truncated = true
+		b, _ = json.Marshal(map[string]any{"seq": seq, "session": f.session, "time": f.now().Format(time.RFC3339Nano),
 			"type": "audit_truncated", "limit_bytes": f.max})
 	}
 	w, err := os.OpenFile(f.path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
@@ -116,11 +145,44 @@ func (f *File) Append(typ string, fields map[string]any) error {
 		return err
 	}
 	defer w.Close()
-	if _, err := w.Write(append(b, '\n')); err != nil {
+	b = append(b, '\n')
+	if f.torn {
+		b = append([]byte("\n"), b...)
+	}
+	if n, err := w.Write(b); err != nil {
+		f.torn = f.torn || n > 0
 		return err
 	}
-	f.size += int64(len(b)) + 1
+	f.torn, f.truncated, f.seq = false, truncated, seq
+	f.size += int64(len(b))
 	return nil
+}
+
+// SessionEnd is the type of a session's last record, which is written past the cap too.
+const SessionEnd = "session_end"
+
+// Skip passes over a sequence number: a record that could not be written and will not be tried
+// again leaves a gap, which the host records.
+func (f *File) Skip() {
+	f.mu.Lock()
+	f.seq++
+	f.mu.Unlock()
+}
+
+// Full is whether the file reached its cap, so that nothing more is recorded.
+func (f *File) Full() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.truncated
+}
+
+// clip shortens rec's long strings to MaxField and says so.
+func clip(rec map[string]any) {
+	for k, v := range rec {
+		if s, ok := v.(string); ok && len(s) > MaxField {
+			rec[k], rec["clipped"] = s[:MaxField], true
+		}
+	}
 }
 
 // Sessions lists the sessions that have a log.

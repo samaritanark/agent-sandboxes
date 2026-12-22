@@ -136,7 +136,7 @@ func TestInstallRefusals(t *testing.T) {
 func TestUninstallState(t *testing.T) {
 	setup := func() Env {
 		env, _, _ := installEnv(t, &driver.Mock{}, &fakeTransport{})
-		for _, p := range []string{"secrets/GH_TOKEN", "logs/ses-1/session.json", "profiles/p.yaml", "quarantine/r/x/meta.json", "cache/x"} {
+		for _, p := range []string{"secrets/GH_TOKEN", "logs/ses-1/session.json", "agent-history/claude/x", "profiles/p.yaml", "quarantine/r/x/meta.json", "cache/x"} {
 			os.MkdirAll(filepath.Dir(filepath.Join(env.StateDir, p)), 0o700)
 			os.WriteFile(filepath.Join(env.StateDir, p), []byte("x"), 0o600)
 		}
@@ -148,13 +148,13 @@ func TestUninstallState(t *testing.T) {
 	// on a terminal: asked per category, default no
 	env := setup()
 	env.StdinTTY = true
-	env.Stdin = strings.NewReader("y\n\nyes\nn\n") // secrets yes, quarantine no, logs yes, settings no
+	env.Stdin = strings.NewReader("y\n\nn\nyes\nn\n") // secrets yes, quarantine no, history no, logs yes, settings no
 	var out bytes.Buffer
 	env.Stdout = &out
 	if rc := Run(context.Background(), []string{"uninstall"}, env); rc != 0 {
 		t.Fatal(out.String())
 	}
-	if exists(env, "secrets") || !exists(env, "quarantine") || exists(env, "logs") || !exists(env, "profiles") || !exists(env, "config.yaml") || !exists(env, "cache/x") {
+	if exists(env, "secrets") || !exists(env, "quarantine") || !exists(env, "agent-history") || exists(env, "logs") || !exists(env, "profiles") || !exists(env, "config.yaml") || !exists(env, "cache/x") {
 		t.Errorf("after prompts: %s", out.String())
 	}
 	if !strings.Contains(out.String(), "Remove your secrets and agent tokens (~/.sandbox/secrets)? [y/N] ") {
@@ -165,7 +165,7 @@ func TestUninstallState(t *testing.T) {
 	if rc := Run(context.Background(), []string{"uninstall", "--purge"}, env); rc != 0 {
 		t.Fatal()
 	}
-	for _, p := range []string{"secrets", "quarantine", "logs", "profiles", "config.yaml"} {
+	for _, p := range []string{"secrets", "quarantine", "agent-history", "logs", "profiles", "config.yaml"} {
 		if exists(env, p) {
 			t.Errorf("--purge left %s", p)
 		}

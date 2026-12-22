@@ -140,6 +140,14 @@ func serve() error {
 		Resolvers: resolvers, AuditRoot: auditlog.Root,
 		NetNSPath: netns.Path, Budget: limits.Budget{VMMemoryMiB: mem},
 		SessionRoot: sessionspec.SessionStore, ReadableRoot: ReadableRoot, KubeRoot: KubeRoot, Log: l,
+		ReserveFile: "/var/lib/sandboxd/reserve", Free: func() (uint64, error) {
+			var st syscall.Statfs_t
+			err := syscall.Statfs(JournalDir, &st)
+			if errors.Is(err, os.ErrNotExist) { // before the first session
+				err = syscall.Statfs("/var/lib/sandboxd", &st)
+			}
+			return st.Bavail * uint64(st.Bsize), err
+		},
 		Mounter: &viewMounter{stage: "/run/sandboxd/stage"},
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -172,7 +180,7 @@ func serve() error {
 				return
 			case <-t.C:
 				d.Collect()
-				d.Reap(ctx)
+				d.Reap(ctx) // and ends a session Collect could not record
 			}
 		}
 	}()

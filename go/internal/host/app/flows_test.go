@@ -21,6 +21,9 @@ func TestFlows(t *testing.T) {
 		`{"type":"request","decision":"allowed","authority":"api.anthropic.com","method":"POST","path":"/v1/messages","status":200,"rule":"default:forward","start":"2026-11-26T22:37:00Z"}`+"\n"+
 			`{"type":"flow","decision":"denied","sni":"evil.example.com","port":443,"reason":"not on the allowlist","start":"2026-11-26T22:37:01Z"}`+"\n"+
 			`{"type":"flow","decision":"dependency","dependency":"pg","port":5432,"start":"2026-11-26T22:37:02Z"}`+"\n"+
+			`{"type":"flow_start","sni":"long.example.com","port":443,"start":"2026-11-26T22:37:03Z"}`+"\n"+
+			`{"type":"flow_start","sni":"done.example.com","port":443,"start":"2026-11-26T22:37:04Z"}`+"\n"+
+			`{"type":"flow","decision":"allowed","sni":"done.example.com","port":443,"start":"2026-11-26T22:37:04Z"}`+"\n"+
 			"not json\n"), 0o600)
 	run := func(args ...string) res {
 		var out, errb bytes.Buffer
@@ -32,7 +35,9 @@ func TestFlows(t *testing.T) {
 	want := "=== Gateway flows for ses-20261126-213445-5114 ===\n" +
 		"2026-11-26T22:37:00Z  allowed     api.anthropic.com  POST  /v1/messages  200  default:forward\n" +
 		"2026-11-26T22:37:01Z  denied      evil.example.com  (not on the allowlist)\n" +
-		"2026-11-26T22:37:02Z  dependency  pg:5432\n"
+		"2026-11-26T22:37:02Z  dependency  pg:5432\n" +
+		"2026-11-26T22:37:04Z  allowed     done.example.com\n" +
+		"2026-11-26T22:37:03Z  opened      long.example.com\n" // still open, or cut
 	if r.rc != 0 || r.out != want {
 		t.Errorf("%d\n%s", r.rc, r.out)
 	}

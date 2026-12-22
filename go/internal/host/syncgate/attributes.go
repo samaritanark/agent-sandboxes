@@ -24,7 +24,7 @@ func driverAttr(tok string) bool {
 // first whitespace, then whitespace-separated attributes. ok is false for a line git would treat
 // differently from the way this parser can tell (an unterminated quote).
 func splitAttrLine(line string) (pattern string, attrs []string, ok bool) {
-	line = strings.TrimLeft(strings.TrimSuffix(line, "\r"), " \t")
+	line = strings.TrimLeft(line, " \t\r") // a carriage return separates words for git, anywhere
 	if line == "" || line[0] == '#' {
 		return "", nil, true
 	}
@@ -44,7 +44,7 @@ func splitAttrLine(line string) (pattern string, attrs []string, ok bool) {
 		}
 		pattern, line = line[:i+1], line[i+1:]
 	} else {
-		end := strings.IndexAny(line, " \t")
+		end := strings.IndexAny(line, " \t\r")
 		if end < 0 {
 			return line, nil, true
 		}
@@ -57,7 +57,7 @@ func splitAttrLine(line string) (pattern string, attrs []string, ok bool) {
 // normalized to "pattern attr attr...".
 func driverLines(b []byte) (map[string]bool, error) {
 	out := map[string]bool{}
-	for n, line := range strings.Split(string(b), "\n") {
+	for n, line := range strings.Split(strings.TrimPrefix(string(b), "\ufeff"), "\n") {
 		pattern, attrs, ok := splitAttrLine(line)
 		if !ok {
 			return nil, fmt.Errorf("line %d: unterminated quoted pattern", n+1)

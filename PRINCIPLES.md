@@ -139,10 +139,12 @@ Six rules govern what credentials can enter the sandbox:
    is bound to, and takes it back out of responses. A placeholder sent
    anywhere else is refused. Credentials are stored sealed in the
    appliance VM under a key that lives on your machine, and are never
-   baked into images, config files, or anything the agent can read. The
-   one exception is a secret the operator explicitly marks
-   `--allow-readable`, which the agent receives as a file; that is
-   recorded per session.
+   baked into images, config files, or anything the agent can read.
+   There are two exceptions, each recorded per session: a secret the
+   operator explicitly marks `--allow-readable`, which the agent
+   receives as a file, and the GitHub Copilot and xAI Grok CLIs, whose
+   own logins cannot be brokered yet, so those agents hold them (each
+   launch warns).
 
 2. **Infrastructure credentials are session-scoped or absent.** If a
    Tier 3 session needs cluster or cloud access, the credentials are
@@ -165,8 +167,9 @@ Six rules govern what credentials can enter the sandbox:
    state (`~/.tsh/`, `~/.aws/`, exec credential plugins, etc.) is
    never mounted or forwarded. If a Tier 3 session needs API access,
    produce a scoped token on the host first and pass it in via
-   `--infra-token` (`--infra-kubeconfig` is not available in v3 yet); see
-   `examples/teleport/` for one such recipe.
+   `--infra-token` or `--infra-kubeconfig`; see `examples/teleport/`
+   for one such recipe. A kubeconfig's exec plugin runs on the host, and
+   only its short-lived, cluster-only credential is brokered.
 
 4. **SSH keys, SSH agent sockets, and Git credential helpers stay on
    the host.** `~/.ssh/`, `SSH_AUTH_SOCK`, and host credential helpers
@@ -175,12 +178,15 @@ Six rules govern what credentials can enter the sandbox:
 
 5. **Git host CLI auth is ephemeral.** If you `gh auth login` or the
    equivalent inside a session, the credentials live and die with that
-   session — they are not persisted across sessions.
+   session — they are not persisted across sessions. (Copilot's own
+   GitHub login is the exception named in rule 1.)
 
 6. **Agent configuration and history do not carry code between
    sessions.** An agent's settings and global instructions are copied
    into each session as a writable copy and discarded at the end, so an
-   agent cannot plant a hook or setting a later session runs. Its
+   agent cannot plant a hook or setting a later session runs. (Copilot
+   and Grok keep one home per tier, settings included, so for those two
+   a session can plant one for the next session at that tier.) Its
    conversation history is kept per agent, tier, and repository set, and
    never crosses tiers: a lower-tier conversation never feeds an agent
    holding higher-tier access. History is the one channel kept between
@@ -233,21 +239,25 @@ The sandbox enforces three filesystem rules:
    `/workspace` (or `/workspace/<basename>` for multi-repo); nothing of
    your machine is mounted. The copy is synced back to your repository
    by the `sandbox` binary on your machine, through a **sync gate** that
-   holds back any change that could run code on your machine or change
-   how git behaves there (git config and hooks, filters, submodules,
-   IDE and devcontainer configuration) until you review it with
-   `sandbox sync review`.
+   holds back changes to the files known to run code on your machine by
+   themselves or to change how git behaves there (git config and hooks,
+   filters, submodules, IDE, devcontainer, and agent configuration)
+   until you review it with `sandbox sync review`. It does not judge
+   ordinary content: a Makefile, a package script, or source code the
+   agent changed comes back like any other work, and runs when you run it.
 
-2. **Sensitive paths in the workspace are masked**, even though the
-   workspace itself is mounted from the host. The following are
-   replaced with empty overlays before the agent can read them:
+2. **Sensitive paths in the workspace are masked.** Your own copy of a
+   masked file never enters the sandbox VM, and one that was already
+   there when you masked it is removed at the next sync. If git tracks
+   the file, the agent sees the version in git instead, which it could
+   read from the repository's history anyway:
 
    | Path                           | Treatment                                       |
    | ------------------------------ | ----------------------------------------------- |
-   | `.env`, `.env.*`               | Hidden (empty file overlay)                     |
-   | `.npmrc`                       | Hidden (empty file overlay)                     |
-   | `*-openrc.sh`, `clouds.yaml`   | Hidden (empty file overlay)                     |
-   | `kubeconfig`, `.kube/`         | Hidden (empty file / empty directory)           |
+   | `.env`, `.env.local`           | Never sent to the VM                            |
+   | `.npmrc`                       | Never sent to the VM                            |
+   | `*-openrc.sh`, `clouds.yaml`   | Never sent to the VM                            |
+   | `kubeconfig`, `.kube/`         | Never sent to the VM                            |
    | `.git/config`, `.git/hooks/`   | Read-only when present                          |
    | `.gitmodules`                  | Read-only when present                          |
    | `.vscode/`, `.idea/`           | Read-only when present                          |
@@ -267,7 +277,8 @@ The sandbox enforces three filesystem rules:
    The built-in set is extensible per-repo: `sandbox mask add --repo
    <PATH> <RELPATH>` records additional paths (including nested ones)
    under `masked_paths:` in `<repo>/.sandbox/config.yaml`, and they are
-   masked at launch exactly like the built-in set.
+   masked at launch exactly like the built-in set. Other variants, such
+   as `.env.production`, are not in the built-in set.
 
    The masking is defense in depth — operators should also confirm
    their workspace does not contain real secrets before launch. The
@@ -275,7 +286,9 @@ The sandbox enforces three filesystem rules:
    every Tier 2/3 launch is **gated** on a betterleaks scan of each
    `--repo`: a secret in a file the mask would not hide refuses the
    launch (fail closed; betterleaks is required), naming the path and the
-   `sandbox mask add` command to hide it. The operator can override with
+   `sandbox mask add` command to hide it. A secret in a masked file that
+   git tracks is reported but does not refuse the launch: it is committed,
+   so a mask cannot hide it. The operator can override with
    `--i-accept-unmasked-secrets`, which prints the findings and proceeds —
    an explicit, audited acceptance of the risk.
 
@@ -439,10 +452,13 @@ happened before deciding whether any of the work is salvageable.
 Records of what a session did are written by `sandboxd` and the
 session's gateway in the appliance VM, from their own observations, and
 pulled to `~/.sandbox/logs/<session>/` on your machine after each
-command: lifecycle events, every connection and intercepted request, and
+command: lifecycle events, every connection and intercepted request (as
+it begins and as it ends), and
 every credential injection, misuse, and reflection (see
 `docs/reference/audit-logs.md`). The pull is append-only and numbered, so
-records removed in the VM before the pull show up as a gap. Nothing the
+records removed in the VM before the pull show up as a gap. A session
+whose records can no longer be written (its log is full, or the disk is)
+is ended rather than left to run unrecorded. Nothing the
 agent writes is treated as evidence.
 
 Teardown is `sandboxd`'s, not the CLI's. A session ends when you stop it,

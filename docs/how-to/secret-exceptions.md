@@ -13,7 +13,7 @@ You have three ways to get past a finding, and they are not equal:
 
 | Approach | Effect | When it fits |
 | --- | --- | --- |
-| `sandbox mask add` | Hides the whole **file** from the agent (empty overlay) | The agent doesn't need to read that file at all |
+| `sandbox mask add` | Keeps the whole **file** out of the sandbox (unless git tracks it; see below) | The agent doesn't need to read that file at all |
 | `--i-accept-unmasked-secrets` | Accepts **every** finding for one launch | Never a good habit — it's the blunt instrument this feature exists to replace |
 | `sandbox exceptions add` | Accepts **one specific finding**, reviewed, and only on a vetted repo | The finding is a genuine false positive and the agent still needs the file |
 
@@ -180,8 +180,6 @@ git -C ~/repos/app commit -m "Accept reviewed secret-gate false positive in valu
 ```
 
 ### 4. A reviewer vets the repo
-
-(In v3, sign by hand for now: see the note at the top of this page.)
 
 The list only takes effect once the tree is [vetted](vetting.md). When a reviewer
 signs, `sandbox vet` surfaces exactly what they're signing off on and asks them

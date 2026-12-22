@@ -61,7 +61,7 @@ func kubeEnv(t *testing.T, ks []KubeCluster, resolve map[string]string) (Env, *f
 	agent := e.CredentialBinding
 	e.CredentialBinding = func(ref string) (brokerseal.Binding, bool) {
 		for i, k := range ks {
-			if ref == KubeRef(i) {
+			if strings.HasSuffix(ref, KubeRef("", i)[len("infra"):]) {
 				return brokerseal.Binding{Hosts: []string{sessionspec.KubeName(i)}, Inject: map[string]string{"token": "bearer", "mtls": "mtls"}[k.Auth]}, true
 			}
 		}
@@ -194,7 +194,7 @@ func TestLaunchKubeRefusals(t *testing.T) {
 			e, _, _ := kubeEnv(t, tok("https://10.0.0.5"), nil)
 			agent := e.CredentialBinding
 			e.CredentialBinding = func(ref string) (brokerseal.Binding, bool) {
-				if ref == KubeRef(0) {
+				if ref == KubeRef("", 0) {
 					return brokerseal.Binding{Hosts: []string{"evil.example.com"}, Inject: "bearer"}, true
 				}
 				return agent(ref)

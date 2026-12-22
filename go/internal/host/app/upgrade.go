@@ -87,6 +87,7 @@ func (a *app) upgrade(args []string) int {
 			a.die("could not roll back: %v", err)
 		}
 		info := a.bootAfterUpgrade()
+		a.setInstalledImage(info.ImageVersion)
 		a.recordUpgrade("rollback", before, info.ImageVersion, "")
 		fmt.Fprintf(a.env.Stdout, "The sandbox VM is rolled back: image %s → %s.\n", before, info.ImageVersion)
 		return 0
@@ -127,6 +128,7 @@ func (a *app) upgrade(args []string) int {
 	if olderVersion(info.ImageVersion, before) {
 		note = "downgrade allowed"
 	}
+	a.setInstalledImage(info.ImageVersion)
 	a.recordUpgrade("upgrade", before, info.ImageVersion, note)
 	fmt.Fprintf(a.env.Stdout, "The sandbox VM is upgraded: image %s → %s (control API %d). The previous system disk is kept: sandbox upgrade --rollback\n",
 		or(before, "unknown"), info.ImageVersion, info.ControlAPI)
@@ -139,7 +141,7 @@ type releaseInfo struct {
 }
 
 // stopForUpgrade refuses while sessions run, pulls the audit records, stops the VM, and returns the
-// installed image version ("" when the VM was not running and so could not be asked).
+// installed image version ("" when neither this machine nor a running VM can say).
 func (a *app) stopForUpgrade() string {
 	st, err := a.env.Driver.Status(a.ctx)
 	if err != nil {
@@ -148,10 +150,15 @@ func (a *app) stopForUpgrade() string {
 	if st == driver.NotCreated {
 		a.die("the sandbox VM has not been created. Run: sandbox install")
 	}
-	before := ""
+	before := a.installedImage() // the host's own record: the VM's word only when there is none
+	if before == "" && st != driver.Running {
+		fmt.Fprintln(a.env.Stderr, "WARNING: the sandbox VM is stopped and this machine has no record of its image's version, so an older image would not be noticed.")
+	}
 	if st == driver.Running {
 		ep := a.running()
-		before = a.handshake(ep).ImageVersion
+		if v := a.handshake(ep).ImageVersion; before == "" {
+			before = v
+		}
 		out, err := a.env.Transport.Output(a.ctx, ep, []string{SandboxdCommand, "ctl", "list"}, 1<<20)
 		if err != nil {
 			a.die("cannot list the sandbox VM's sessions: %v", err)
@@ -190,6 +197,22 @@ func (a *app) bootAfterUpgrade() releaseInfo {
 func (a *app) startAgain() {
 	if err := a.env.Driver.Start(a.ctx); err == nil {
 		a.waitReady()
+	}
+}
+
+// installedImageFile holds the version of the image the VM runs, as last installed or accepted.
+const installedImageFile = "vm/image-version"
+
+func (a *app) installedImage() string {
+	b, _ := os.ReadFile(filepath.Join(a.env.StateDir, installedImageFile))
+	return strings.TrimSpace(string(b))
+}
+
+func (a *app) setInstalledImage(v string) {
+	p := filepath.Join(a.env.StateDir, installedImageFile)
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	if err := os.WriteFile(p, []byte(v+"\n"), 0o600); err != nil {
+		fmt.Fprintf(a.env.Stderr, "WARNING: could not record the installed image's version: %v\n", err)
 	}
 }
 

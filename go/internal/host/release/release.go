@@ -1,7 +1,6 @@
 // Package release reads the appliance image's /etc/sandbox/release and runs the version
 // handshake of design 5.1.7: the host binary proxies commands only to an image whose CONTROL_API
-// is in the range it supports, and otherwise says how to fix it (sandbox upgrade, which design 10
-// has do it, is not built yet).
+// is in the range it supports, and otherwise says how to fix it (sandbox upgrade).
 //
 // The file is os-release style: KEY=VALUE lines, a value optionally in double quotes, # comments
 // and blank lines ignored. The VM is not trusted, so parsing is strict and bounded: a malformed

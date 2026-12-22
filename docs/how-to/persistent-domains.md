@@ -70,19 +70,19 @@ honor_repo_allowed_domains: true
 Opting in does **not** trust the writable working tree. With
 `honor_repo_allowed_domains: true`, the launch honors a repo's
 `extra_allowed_domains:` only from its **vetted committed state** — the domains
-in the repo's signed `HEAD`, and only while an `agent-vetted/<sha>` attestation
-verifies against your trust root. This is the same signature that anchors the
+in the commit the `agent-vetted/<sha>` attestation names, and only while that
+attestation verifies against your trust root. This is the same signature that anchors the
 secret-gate exceptions in `.betterleaksignore` (see
 [Accepting secret-gate false positives](secret-exceptions.md)), applied to a
 control that is arguably more sensitive.
 
 The effect is that a repo can keep a stable, checked-in, tightly-scoped list
 that survives across sessions — and the in-sandbox agent still cannot grant
-itself an egress host. If the agent edits `.sandbox/config.yaml`, the working
-tree goes dirty (or the new commit no longer matches the tag), the repo stops
-being vetted, and *nothing* from it is honored until a human re-vets. Re-vetting
-(`sandbox vet`) re-surfaces the change for explicit acknowledgment, so a new
-domain only goes live once a signer has seen it. So the everyday loop for your
+itself an egress host. If the agent edits `.sandbox/config.yaml`, or commits a
+change to it, the launch still reads the list from the attested commit, so the
+new entry is not honored until a human re-vets. `sandbox vet` lists the domains
+it signs for and asks you to acknowledge them, so a new domain only goes live
+once a signer has seen it. So the everyday loop for your
 patch workflow is: edit the repo's domain list, commit, `sandbox vet`, relaunch.
 
 Honored domains print a banner at launch (and each still passes the
@@ -90,8 +90,8 @@ blocked-destinations check):
 
 ```
 ==> Honoring 2 vetted per-repo egress domain(s) (overlay opted in via
-    honor_repo_allowed_domains; read from each repo's signed HEAD, not its
-    working tree); each still passes the block-list check:
+    honor_repo_allowed_domains; read from each repo's attested commit, not its
+    working tree or later commits); each still passes the block-list check:
       - myapp: go.private.example.com
       - myapp: npm.private.example.com
 ```

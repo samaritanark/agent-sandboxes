@@ -2,6 +2,7 @@ package envoyconf
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -165,6 +166,74 @@ func TestChainMatcher(t *testing.T) {
 	}
 	if chainMatcher(nil, block, nil) != nil || chainMatcher([]string{""}, nil, nil) != nil {
 		t.Error("a matcher with nothing allowed")
+	}
+}
+
+// TestWildcardAuthority: under an intercepted wildcard, the first matching route for a request's
+// authority refuses what the connection check would: a deeper name, a name intercepted on its own,
+// and a blocked one.
+func TestWildcardAuthority(t *testing.T) {
+	block := []string{"evil.x.example", "*.sub.x.example", "*bin.x.example", "ngrok.*", "", "*.apex.example"}
+	vh := virtualHosts(Intercept{Name: "*.x.example"}, 443, []string{"own.x.example", "other.org"}, block, []obj{{"name": "forward", "match": obj{"prefix": "/"}}})
+	first := func(authority string) string {
+		for _, r := range vh[0]["routes"].([]obj) {
+			hs, _ := r["match"].(obj)["headers"].([]obj)
+			ok := true
+			for _, h := range hs {
+				re := regexp.MustCompile(h["string_match"].(obj)["safe_regex"].(obj)["regex"].(string))
+				ok = ok && re.MatchString(authority) != (h["invert_match"] == true)
+			}
+			if ok {
+				return strings.Split(r["name"].(string), ":")[0]
+			}
+		}
+		return ""
+	}
+	for a, want := range map[string]string{"ok.x.example": "forward", "ok.x.example:443": "forward", "EVIL.x.example": "blocked", "evil.x.example:443": "blocked",
+		"notevil.x.example": "forward", "pastebin.x.example": "blocked", "own.x.example": "misdirected", "a.b.x.example": "misdirected", "evil.x.example.": "misdirected",
+		"sub.x.example": "blocked", "ngrok.x.example": "blocked", "ngrokk.x.example": "forward"} {
+		if got := first(a); got != want {
+			t.Errorf("%s: %s, want %s", a, got, want)
+		}
+	}
+	for _, b := range block {
+		re := regexp.MustCompile("^" + blockedRE(b) + "$")
+		for _, d := range []string{"evil.x.example", "a.sub.x.example", "sub.x.example", "xsub.x.example", "pastebin.x.example", "ngrok", "ngrok.io", "ngrokx.io", "apex.example", "q.apex.example"} {
+			if b != "" && re.MatchString(d) != egressmatch.Blocked(d, b) {
+				t.Errorf("%q and %s: the regex and egressmatch differ", b, d)
+			}
+		}
+	}
+}
+
+// TestEncodedPlain: a path that percent-encodes a plain character is refused before any rule.
+func TestEncodedPlain(t *testing.T) {
+	re := regexp.MustCompile(encodedPlain)
+	for b := 0; b < 256; b++ {
+		c := byte(b)
+		plain := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~", c) >= 0
+		for _, f := range []string{"%%%02x", "%%%02X"} {
+			if e := fmt.Sprintf(f, c); re.MatchString("/a"+e+"b") != plain || re.MatchString("/a?q="+e) {
+				t.Errorf("%s: %v", e, !plain)
+			}
+		}
+	}
+	rs, _ := routes([]l7.Rule{{Host: "x.example", Methods: []string{"GET"}, Action: l7.Deny}})
+	if rs[0]["name"] != "refused:encoding" {
+		t.Errorf("first route %v", rs[0])
+	}
+}
+
+// TestLogsAtStart: every connection and request that goes through is logged when it begins too.
+func TestLogsAtStart(t *testing.T) {
+	c := cfg(t)
+	b, err := c.Bootstrap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// each listener port of each link, and the dependency
+	if n := strings.Count(string(b), `"flush_access_log_on_connected": true`); n != 4 {
+		t.Errorf("%d connections logged at their start", n)
 	}
 }
 

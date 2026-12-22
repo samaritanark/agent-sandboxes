@@ -91,9 +91,9 @@ func (c *cmdCtx) bindSecrets(spec *sessionspec.Spec, s LaunchSpec, rec SessionRe
 		var b brokerseal.Binding
 		var ok bool
 		if c.env.CredentialBinding != nil {
-			b, ok = c.env.CredentialBinding(InfraRef(env))
+			b, ok = c.env.CredentialBinding(InfraRef(c.env.Getenv(SessionIDEnv), env))
 		}
-		if bb, _ := bindRef(env, InfraRef(env), b, ok, spec.Egress, false); bb != nil {
+		if bb, _ := bindRef(env, InfraRef(c.env.Getenv(SessionIDEnv), env), b, ok, spec.Egress, false); bb != nil {
 			spec.Bindings = append(spec.Bindings, *bb)
 			spec.Env = append(spec.Env, sessionspec.EnvVar{Name: env, Value: bb.Placeholder})
 		}

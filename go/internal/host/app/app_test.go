@@ -373,7 +373,7 @@ func TestSyncReview(t *testing.T) {
 	refID, _ := store.Put(repo, syncgate.Change{Path: ".git/refs/heads/main", Data: []byte(strings.Repeat("b", 40) + "\n")}, "protected branch")
 	d := &driver.Mock{}
 	r := run(t, d, &fakeTransport{}, state, "sync", "review")
-	if r.rc != 0 || !strings.Contains(r.out, "+ two") || !strings.Contains(r.out, "update-ref refs/heads/main") || !strings.Contains(r.out, ".vscode/tasks.json (write)") {
+	if r.rc != 0 || !strings.Contains(r.out, "+ two") || !strings.Contains(r.out, "update-ref 'refs/heads/main'") || !strings.Contains(r.out, ".vscode/tasks.json (write)") {
 		t.Fatalf("%+v", r)
 	}
 	if r := run(t, d, &fakeTransport{}, state, "sync", "review", "--apply", conflictID); r.rc != 0 {

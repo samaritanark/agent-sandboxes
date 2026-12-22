@@ -80,6 +80,7 @@ func cmdList(c *cmdCtx, args []string) {
 			}
 		}
 	}
+	c.recordEnded("")
 	c.out("Active pods in namespace 'sandbox':")
 	c.out("")
 	c.activeSessions()

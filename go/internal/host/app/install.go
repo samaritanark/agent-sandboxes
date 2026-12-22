@@ -40,7 +40,7 @@ var removedInstallFlags = map[string]string{
 	"--service-cidr":   "not needed: v3 runs no Kubernetes",
 }
 
-const installUsage = `Usage: sandbox install --dev-image <path> [options]
+const installUsage = `Usage: sandbox install [options]
 
 Create and start the sandbox VM.
 
@@ -213,6 +213,7 @@ func (a *app) install(args []string) int {
 		a.die("the sandbox VM started but is not answering: %v\n  See: sandbox vm status", err)
 	}
 	a.warnBrokerKey(a.running())
+	a.setInstalledImage(info.ImageVersion)
 	fmt.Fprintf(a.env.Stdout, "The sandbox VM is installed and running (image %s, control API %d).\n", info.ImageVersion, info.ControlAPI)
 	if !skipV2 {
 		if v, found := a.findV2(); found {
@@ -292,6 +293,7 @@ type stateCategory struct {
 var stateCategories = []stateCategory{
 	{"secrets and agent tokens", []string{"secrets", "agent-home"}},
 	{"withheld workspace changes and sync state", []string{"quarantine", "sync"}},
+	{"agents' conversation history", []string{HistoryDir}},
 	{"logs", []string{"logs"}},
 	{"settings and profiles", []string{"config.yaml", "profiles", "vetting", "extra-ca-certs", "overlays", "egress-rules.yaml", "agent-config"}},
 }
@@ -353,7 +355,7 @@ func (a *app) removeVM() {
 		}
 	}
 	vmState := filepath.Join(a.env.StateDir, "vm")
-	for _, f := range []string{"id_ed25519", "id_ed25519.pub", "known_hosts", "ssh_host_key.pub", "limactl.path", "vfkit.path", "qemu.path"} {
+	for _, f := range []string{"id_ed25519", "id_ed25519.pub", "known_hosts", "ssh_host_key.pub", "limactl.path", "vfkit.path", "qemu.path", filepath.Base(installedImageFile)} {
 		if err := os.Remove(filepath.Join(vmState, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			a.die("%v", err)
 		}

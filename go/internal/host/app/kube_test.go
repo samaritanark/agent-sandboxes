@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -168,9 +169,9 @@ func TestRunKubeconfigs(t *testing.T) {
 	var puts []string
 	for i, c := range tr.ctl {
 		if len(c) == 3 && c[1] == "broker-put" {
-			puts = append(puts, c[2])
+			puts = append(puts, infraRE.ReplaceAllString(c[2], "infra."))
 			v, b, bound, err := brokerseal.OpenBound(key, c[2], tr.ctlIn[i])
-			want := map[string][2]string{"infra.kube.0": {"tok-a", "bearer"}, "infra.kube.1": {"MHcCa2V5", "mtls"}}[c[2]]
+			want := map[string][2]string{"infra.kube.0": {"tok-a", "bearer"}, "infra.kube.1": {"MHcCa2V5", "mtls"}}[infraRE.ReplaceAllString(c[2], "infra.")]
 			if err != nil || !bound || !strings.Contains(string(v), want[0]) || b.Inject != want[1] || len(b.Hosts) != 1 || b.Hosts[0] != kubeName(len(puts)-1) {
 				t.Errorf("%s: %q %+v %v %v", c[2], v, b, bound, err)
 			}
@@ -190,3 +191,6 @@ func TestRunKubeconfigs(t *testing.T) {
 		t.Errorf("%d %s %q", rc, errb.String(), calls)
 	}
 }
+
+// infraRE is the session's part of an infra credential's reference.
+var infraRE = regexp.MustCompile(`^infra\.ses-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\.`)

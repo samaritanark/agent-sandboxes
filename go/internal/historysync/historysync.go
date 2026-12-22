@@ -291,12 +291,18 @@ func WriteTar(w io.Writer, root *os.Root, paths, deletes []string) error {
 
 // writeOne adds one file; a file gone since it was listed is skipped.
 func writeOne(tw *tar.Writer, root *os.Root, p string, room int64) (int64, error) {
-	if st, err := root.Lstat(p); err != nil || !st.Mode().IsRegular() {
+	root, err := openDir(root, path.Dir(p), false, -1)
+	if err != nil {
+		return 0, nil // its directory is gone, or is a link now
+	}
+	defer root.Close()
+	name := path.Base(p)
+	if st, err := root.Lstat(name); err != nil || !st.Mode().IsRegular() {
 		return 0, nil // gone since it was listed, or not a file (a link, a FIFO): never sent
 	}
-	f, err := root.OpenFile(p, os.O_RDONLY|oNoFollow, 0)
+	f, err := root.OpenFile(name, os.O_RDONLY|oNoFollow, 0)
 	if err != nil {
-		if st, lerr := root.Lstat(p); lerr != nil || !st.Mode().IsRegular() {
+		if st, lerr := root.Lstat(name); lerr != nil || !st.Mode().IsRegular() {
 			return 0, nil // replaced by a link or the like since the check above
 		}
 		return 0, err
@@ -394,25 +400,25 @@ func (s Sink) Delete(p string) (bool, error) {
 	if !ValidPath(p) {
 		return false, fmt.Errorf("%q is not a history file", p)
 	}
-	st, err := s.Root.Lstat(p)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
-		return false, nil
-	}
+	root, err := openDir(s.Root, path.Dir(p), false, -1)
 	if err != nil {
 		return false, nil // a parent that is not a directory: nothing to delete
 	}
-	if !st.Mode().IsRegular() {
+	defer root.Close()
+	if st, err := root.Lstat(path.Base(p)); err != nil || !st.Mode().IsRegular() {
 		return false, nil
 	}
-	return true, s.Root.Remove(p)
+	return true, root.Remove(path.Base(p))
 }
 
 func (s Sink) receive(p string, size int64, mt time.Time, r io.Reader) (bool, error) {
-	dir := path.Dir(p)
-	if err := s.mkdirs(dir); err != nil {
+	root, err := openDir(s.Root, path.Dir(p), true, s.UID)
+	if err != nil {
 		return false, err
 	}
-	if st, err := s.Root.Lstat(p); err == nil {
+	defer root.Close()
+	name := path.Base(p)
+	if st, err := root.Lstat(name); err == nil {
 		if !st.Mode().IsRegular() {
 			return false, fmt.Errorf("%s is not a regular file", p)
 		}
@@ -423,8 +429,8 @@ func (s Sink) receive(p string, size int64, mt time.Time, r io.Reader) (bool, er
 	}
 	var rnd [8]byte
 	rand.Read(rnd[:])
-	tmp := dir + "/" + tmpPrefix + hex.EncodeToString(rnd[:])
-	f, err := s.Root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	tmp := tmpPrefix + hex.EncodeToString(rnd[:])
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return false, err
 	}
@@ -436,41 +442,63 @@ func (s Sink) receive(p string, size int64, mt time.Time, r io.Reader) (bool, er
 		err = cerr
 	}
 	if err == nil {
-		err = s.Root.Chtimes(tmp, mt, mt)
+		err = root.Chtimes(tmp, mt, mt)
 	}
 	if err == nil {
-		err = s.Root.Rename(tmp, p)
+		err = root.Rename(tmp, name)
 	}
 	if err != nil {
-		s.Root.Remove(tmp)
+		root.Remove(tmp)
 		return false, err
 	}
 	return true, nil
 }
 
-// mkdirs makes dir and its parents (each must be a directory, never a link); the key directory
-// and those below it are owned by UID.
-func (s Sink) mkdirs(dir string) error {
-	parts := strings.Split(dir, "/")
-	for i := range parts {
-		p := strings.Join(parts[:i+1], "/")
-		err := s.Root.Mkdir(p, 0o700)
-		if err == nil {
-			if s.UID >= 0 && i >= 2 {
-				if err := s.Root.Lchown(p, s.UID, -1); err != nil {
-					return err
-				}
-			}
-			continue
+// errNotDir is a parent of a path that is no directory of the store's: a link, a file, or nothing.
+var errNotDir = errors.New("not a directory")
+
+// openDir opens dir, a directory below root, one component at a time and never through a link: an
+// os.Root keeps a link from leading out of the store, but not from one tier's history to another's,
+// and the agent can put one in place of a directory at any time. With make, what is missing is
+// made, the key directory and those below it owned by uid (-1: left as made).
+func openDir(root *os.Root, dir string, make bool, uid int) (*os.Root, error) {
+	cur := root
+	for i, name := range strings.Split(dir, "/") {
+		next, err := openChild(cur, name, make, i >= 2, uid)
+		if cur != root {
+			cur.Close()
 		}
-		if !errors.Is(err, fs.ErrExist) {
-			return err
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", dir, err)
 		}
-		if st, err := s.Root.Lstat(p); err != nil || !st.IsDir() {
-			return fmt.Errorf("%s is not a directory", p)
+		cur = next
+	}
+	return cur, nil
+}
+
+func openChild(cur *os.Root, name string, make, own bool, uid int) (*os.Root, error) {
+	if make {
+		err := cur.Mkdir(name, 0o700)
+		if err == nil && own && uid >= 0 {
+			err = cur.Lchown(name, uid, -1)
+		}
+		if err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
 		}
 	}
-	return nil
+	st, err := cur.Lstat(name)
+	if err != nil || !st.IsDir() {
+		return nil, errNotDir
+	}
+	next, err := cur.OpenRoot(name)
+	if err != nil {
+		return nil, errNotDir // replaced since
+	}
+	if got, err := next.Stat("."); err != nil || !os.SameFile(st, got) {
+		next.Close()
+		return nil, errNotDir // a link took its place in between
+	}
+	return next, nil
 }
 
 // Key is a launch's history key from its repositories' history IDs: the one ID, or a hash of the
@@ -533,7 +561,11 @@ func rekeyOne(root *os.Root, tierDir, old, key string, uid int) error {
 		}
 		dst := to + p[len(from):]
 		if d.IsDir() {
-			return s.mkdirs(dst)
+			r, err := openDir(root, dst, true, uid)
+			if err == nil {
+				r.Close()
+			}
+			return err
 		}
 		if !d.Type().IsRegular() {
 			return nil
@@ -541,7 +573,23 @@ func rekeyOne(root *os.Root, tierDir, old, key string, uid int) error {
 		if _, err := root.Lstat(dst); err == nil {
 			return nil // the new key already has it: that one stays
 		}
-		return root.Rename(p, dst)
+		// copied, not renamed: a rename would take its path through whatever is there by then
+		dir, err := openDir(root, path.Dir(p), false, -1)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		f, err := dir.OpenFile(path.Base(p), os.O_RDONLY|oNoFollow, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil || !fi.Mode().IsRegular() {
+			return err
+		}
+		_, err = s.receive(dst, fi.Size(), fi.ModTime(), f)
+		return err
 	})
 	if err != nil {
 		return err

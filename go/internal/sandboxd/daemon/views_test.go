@@ -40,6 +40,17 @@ func (f *fakeMounter) Over(view, rel, cover string) error {
 	return nil
 }
 
+func (f *fakeMounter) Dir(view, rel, dst string) error {
+	if f.missing[rel] {
+		return ErrNoTarget
+	}
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		return err
+	}
+	f.views[dst] = filepath.Base(view) + "/" + rel
+	return nil
+}
+
 func (f *fakeMounter) Unmount(dst string) error {
 	delete(f.views, dst)
 	f.gone = append(f.gone, dst)
@@ -106,5 +117,43 @@ func TestViews(t *testing.T) {
 	}
 	if len(fm.views) != 0 || len(r.rt.vms) != 0 {
 		t.Errorf("left after a failed cover: %v %v", fm.views, r.rt.vms)
+	}
+}
+
+// TestReadOnlyDirectoryView: a read-only directory of a workspace reaches the microVM from the
+// session's own tree, never by its path in the copy; one that is a link by then gets no mount.
+func TestReadOnlyDirectoryView(t *testing.T) {
+	r := newRig(t)
+	fm := &fakeMounter{views: map[string]string{}}
+	r.d.Mounter = fm
+	dir := t.TempDir() // Lstat of the source must find a directory
+	os.Mkdir(filepath.Join(dir, ".vscode"), 0o755)
+	sp, _ := sessionspec.Decode(strings.NewReader(string(spec("s-d", 2048))))
+	sp.Mounts = []sessionspec.Mount{{Kind: sessionspec.Workspace, Source: dir, Target: "/home/agent/workspace"},
+		{Kind: sessionspec.ReadOnly, Source: dir + "/.vscode", Target: "/home/agent/workspace/.vscode", ReadOnly: true},
+		{Kind: sessionspec.Workspace, Source: dir + "/other", Target: "/home/agent/other"}}
+	r.d.Journal.Create(sp)
+	for _, missing := range []bool{false, true} {
+		fm.missing = map[string]bool{".vscode": missing}
+		fm.views = map[string]string{}
+		os.RemoveAll(r.d.viewDir(sp.ID))
+		ms, err := r.d.mounts(sp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range ms {
+			got = append(got, strings.TrimPrefix(m.Source, r.d.SessionRoot)+" "+m.Target)
+			if strings.HasPrefix(m.Source, dir) || m.ReadOnly != strings.HasSuffix(m.Target, ".vscode") {
+				t.Errorf("%+v", m)
+			}
+		}
+		want := "/s-d/views/0 /home/agent/workspace,/s-d/views/1 /home/agent/other,/s-d/views/2 /home/agent/workspace/.vscode"
+		if missing {
+			want = "/s-d/views/0 /home/agent/workspace,/s-d/views/1 /home/agent/other"
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("missing %v: %q", missing, got)
+		}
 	}
 }

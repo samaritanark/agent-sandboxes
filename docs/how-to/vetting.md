@@ -28,7 +28,8 @@ lists you control — never the ambient keyring. (In v3 it runs in the sandbox V
 the VM's copy of the repository, which the host syncs, tags included, just before; the
 trust roots come from your `~/.sandbox` and the overlay. The git that reads the copy
 runs as an unprivileged user, and the signature is checked in a separate scratch
-repository, so nothing in a repository's own git config takes part.) The tag need not point at the
+repository, so nothing in a repository's own git config takes part. The tag must be named for
+itself, and what it vouches for is read from the commit it names, each object hashed again.) The tag need not point at the
 current `HEAD`: a verified tag that is an **ancestor** of `HEAD` counts, and the
 gate reports how many commits behind `HEAD` it is. What the gate actually checks
 about the commits in between is only that they are *ancestors* of the local
@@ -231,7 +232,7 @@ tree, one optional setting restores strict behavior:
 | `vetting_require_clean_worktree:` | Behavior |
 | --- | --- |
 | *omitted* / `false` (**default**) | Working-tree state is ignored; only the commit graph (`HEAD` + attestation ancestry) decides whether a repo is vetted. |
-| `true` | The working tree must be clean. Any uncommitted edit, staged change, or untracked file marks the repo dirty and refuses the launch (and attestation) until you commit, `git stash -u`, or remove it. |
+| `true` | The working tree must be clean. Any uncommitted edit, staged change, or untracked file marks the repo dirty and refuses the launch (and attestation) until you commit, `git stash -u`, or remove it. The files themselves are compared with `HEAD`, not `git status`, so the repository's index and git configuration cannot hide a change; a file a content filter changes (git-crypt; not Git LFS or line endings) counts as an edit. |
 
 ```yaml
 # <overlay>/config.yaml — or ~/.sandbox/config.yaml
@@ -271,10 +272,9 @@ neither works.
 
 Pushing the tag lets other operators verify the same attestation. `sandbox vet`
 uses your own git signing configuration (`user.signingkey`, `gpg.format`); your
-public key must be in a trust root for the resulting tag to verify. If signing
-isn't configured yet, `vet` offers to set it up with your existing SSH key and
-prints the `allowed_signers` line a trust-root maintainer needs to enroll you —
-nothing private moves; enrollment is public keys only.
+public key must be in a trust root for the resulting tag to verify: a trust-root
+maintainer adds it to `allowed_signers`. Nothing private moves; enrollment is
+public keys only.
 
 **GPG-sign your commits?** Keep doing that. Attestations must be SSH-signed to
 verify against an `allowed_signers` trust root, and a GPG key id in
@@ -287,7 +287,7 @@ verify against an `allowed_signers` trust root, and a GPG key id in
 vetting_signing_key: ~/.ssh/id_ed25519.pub
 ```
 
-`vet` detects the OpenPGP case and offers to write this for you. The key is
+The key is
 personal, so it lives in the user config only — an overlay cannot choose whose
 key an operator signs with.
 

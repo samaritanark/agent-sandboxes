@@ -15,6 +15,8 @@ package kubeapi
 import "github.com/samaritanark/agent-sandboxes/go/internal/l7"
 
 // DenyRules are the deny-list as L7 rules for the cluster's gateway name host.
+//
+// Every pattern ends in "/**", which also takes a trailing slash: the API server ignores one.
 func DenyRules(host string) []l7.Rule {
 	return []l7.Rule{
 		{Host: host, Methods: []string{"GET", "PUT", "PATCH", "DELETE"}, Action: l7.Deny, PathPatterns: []string{
@@ -24,11 +26,11 @@ func DenyRules(host string) []l7.Rule {
 			"/api/v1/watch/namespaces/*/secrets/**",
 		}},
 		{Host: host, Methods: []string{"POST"}, Action: l7.Deny, PathPatterns: []string{
-			"/api/v1/namespaces/*/serviceaccounts/*/token",
-			"/apis/certificates.k8s.io/*/certificatesigningrequests",
+			"/api/v1/namespaces/*/serviceaccounts/*/token/**",
+			"/apis/certificates.k8s.io/*/certificatesigningrequests/**",
 		}},
 		{Host: host, Methods: []string{"PUT", "PATCH", "POST"}, Action: l7.Deny, PathPatterns: []string{
-			"/apis/certificates.k8s.io/*/certificatesigningrequests/*/approval",
+			"/apis/certificates.k8s.io/*/certificatesigningrequests/*/approval/**",
 		}},
 	}
 }

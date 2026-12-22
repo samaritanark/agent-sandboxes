@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/syncgate"
@@ -61,19 +62,25 @@ func (a *app) reviewList(store *syncgate.Store) int {
 		return 0
 	}
 	for _, h := range held {
-		fmt.Fprintf(a.env.Stdout, "%s  %s\n  %s (%s): %s\n", h.ID, h.Repo, h.Path, h.Op, h.Reason)
+		fmt.Fprintf(a.env.Stdout, "%s  %s\n  %s (%s): %s\n", h.ID, h.Repo, line(h.Path), h.Op, line(h.Reason))
 		_, c, err := store.Get(h.ID)
 		if err != nil {
 			fmt.Fprintf(a.env.Stdout, "  (cannot read it: %v)\n\n", err)
 			continue
 		}
 		if cmd, ok := syncgate.GitRefCommand(h, c.Data); ok {
-			fmt.Fprintf(a.env.Stdout, "  a branch update; to apply it run:\n    %s\n\n", cmd)
+			fmt.Fprintf(a.env.Stdout, "  a branch update; to apply it run:\n    %s\n\n", line(cmd))
 			continue
 		}
 		switch c.Op {
 		case syncgate.OpWrite:
-			cur, _ := os.ReadFile(filepath.Join(h.Repo, filepath.FromSlash(h.Path)))
+			file := filepath.Join(h.Repo, filepath.FromSlash(h.Path))
+			cur, _ := os.ReadFile(file)
+			if st, err := os.Stat(file); c.Exec && (err != nil || st.Mode()&0o111 == 0) {
+				fmt.Fprintln(a.env.Stdout, "    (makes the file executable)")
+			} else if err == nil && !c.Exec && st.Mode()&0o111 != 0 && runtime.GOOS != "windows" {
+				fmt.Fprintln(a.env.Stdout, "    (makes the file not executable)")
+			}
 			for _, l := range strings.SplitAfter(strings.TrimSuffix(visible(syncgate.LineDiff(cur, c.Data)), "\n"), "\n") {
 				fmt.Fprintf(a.env.Stdout, "    %s", l)
 			}
@@ -92,7 +99,7 @@ func (a *app) reviewApply(store *syncgate.Store, id string) int {
 		a.die("%v", err)
 	}
 	if cmd, ok := syncgate.GitRefCommand(h, c.Data); ok {
-		fmt.Fprintf(a.env.Stdout, "%s is a branch update; the sandbox does not move your branches itself. Run:\n  %s\nthen: sandbox sync review --discard %s\n", id, cmd, id)
+		fmt.Fprintf(a.env.Stdout, "%s is a branch update; the sandbox does not move your branches itself. Run:\n  %s\nthen: sandbox sync review --discard %s\n", id, line(cmd), id)
 		return 0
 	}
 	ap := &syncgate.Applier{Repo: h.Repo, Host: syncgate.ProbeHost(h.Repo)}
@@ -102,6 +109,6 @@ func (a *app) reviewApply(store *syncgate.Store, id string) int {
 	if err := store.Discard(id); err != nil {
 		a.die("applied, but could not remove it from the quarantine: %v", err)
 	}
-	fmt.Fprintf(a.env.Stdout, "Applied %s to %s.\n", h.Path, h.Repo)
+	fmt.Fprintf(a.env.Stdout, "Applied %s to %s.\n", line(h.Path), h.Repo)
 	return 0
 }

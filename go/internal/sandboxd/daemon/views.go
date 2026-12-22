@@ -10,8 +10,9 @@ package daemon
 //
 // Known limit: Kata shares a mount's source with a non-recursive bind, so the guest does not see
 // the file covers in a view; they keep the copy whole but do not stop the agent writing those
-// files. The host stays protected by the sync gate, which withholds VM changes to .git/config and
-// every exec-vector file (syncgate.Classify).
+// files. Nor do they hide a masked file: what does is that the sync never sends one, and takes out of
+// the copy one that crossed before it was masked. The host stays protected by the sync gate, which
+// withholds VM changes to .git/config and every exec-vector file (syncgate.Classify).
 
 import (
 	"errors"
@@ -31,6 +32,9 @@ type Mounter interface {
 	// a link (the copy is the agent's to shape); when it is missing, is a link, or is not cover's
 	// type, Over returns ErrNoTarget and changes nothing (making it would make it in the copy).
 	Over(view, rel, cover string) error
+	// Dir binds rel, a directory in view resolved as for Over, read-only on dst, an empty directory
+	// it makes; ErrNoTarget when rel is missing, a link, or not a directory.
+	Dir(view, rel, dst string) error
 	// Unmount detaches dst and every mount under it.
 	Unmount(dst string) error
 }
@@ -50,6 +54,25 @@ func (d *Daemon) view(id string, n int, src string) (string, error) {
 		return d.Mounter.View(src, v)
 	})
 	return v, err
+}
+
+// dirView makes session id's view number n of rel, a directory in view v, for a read-only path the
+// microVM gets as a mount of its own. The runtime opens a mount's source by path, later, when the
+// copy's agent may have put a link in the directory's place; this path is in the session's own tree.
+func (d *Daemon) dirView(id string, n int, v, rel string) (string, error) {
+	dst := filepath.Join(d.viewDir(id), strconv.Itoa(n))
+	missing := false
+	err := d.step(id, KindView, strconv.Itoa(n), func() error {
+		err := d.Mounter.Dir(v, rel, dst)
+		if errors.Is(err, ErrNoTarget) {
+			missing, err = true, nil // nothing to undo; dropView finds nothing
+		}
+		return err
+	})
+	if err == nil && missing {
+		err = ErrNoTarget
+	}
+	return dst, err
 }
 
 // dropView undoes a view: unmounted first, then its directory removed, never recursively, so a view

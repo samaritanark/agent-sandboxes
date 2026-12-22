@@ -140,7 +140,8 @@ func or(d, def time.Duration) time.Duration {
 
 // Expired reports whether the session must be torn down now, and why (its end reason).
 func (e Expiry) Expired(t Times, now time.Time) (bool, string) {
-	if t.KeepAlive {
+	// a keep-alive session nobody ever attached to was left by an interrupted launch: the lease applies
+	if t.KeepAlive && (t.Attached || !t.LastDetached.IsZero()) {
 		if max := or(e.KeepAliveMax, DefaultKeepAliveMax); now.Sub(t.Started) >= max {
 			return true, fmt.Sprintf("keep-alive lifetime reached (%v)", max)
 		}

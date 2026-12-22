@@ -105,10 +105,11 @@ The agent works on a copy of each repository in the VM
 - Before a launch (and a resume) the host syncs your repository into the copy.
 - While the agent runs, the host syncs about every 3 seconds, and once more at
   the end, so the agent's changes appear in your checkout as it works.
-- Changes from the VM pass the **sync gate** on your machine first. Files that
-  could run code on your machine or change how git behaves there
-  (`.git/config`, hooks, `.gitattributes` filters, `.gitmodules`, and the like)
-  are held back in `~/.sandbox/quarantine`; `sandbox sync review` shows the diff
+- Changes from the VM pass the **sync gate** on your machine first. Files known
+  to run code on your machine by themselves or to change how git behaves there
+  (`.git/config`, hooks, `.gitattributes` filters, `.gitmodules`, editor and
+  agent configuration, and the like; see [the full
+  list](security-model.md#the-sync-gate)) are held back in `~/.sandbox/quarantine`; `sandbox sync review` shows the diff
   and applies or discards each. A team
   overlay can add paths to that list (`exec_vectors:`), never remove one.
 - A change made on both sides at once is a conflict and is held the same way.

@@ -48,7 +48,8 @@ sandbox upgrade
 ```
 
 `upgrade` fetches the image of your host binary's version for your machine's architecture,
-checks its digest as it downloads and its signature before using it, and refuses anything else.
+checks its digest as it downloads and its signature before using it, and refuses anything else,
+including a signed image of another version than the tag names.
 `--image-ref <registry>/<repository>:<version>` takes it from elsewhere (an internal mirror of
 the same artifact, for machines without access to ghcr.io), checked the same way.
 `--image <path>` installs a development image you built (its signature is not checked).
@@ -59,6 +60,9 @@ system disk (the image) is replaced, and the previous one is kept:
 
 - If the new image does not boot and answer, or is older than the installed one, the previous
   system disk is put back automatically (pass `--allow-downgrade` to accept an older image).
+  The installed version is recorded on your machine, so this works with the VM stopped too; for a
+  VM installed before that record existed, `upgrade` asks the running VM, or warns that it cannot
+  tell.
 - `sandbox upgrade --rollback` puts the previous system disk back by hand.
 - Each upgrade and roll-back is recorded in `~/.sandbox/logs/upgrades.log`.
 

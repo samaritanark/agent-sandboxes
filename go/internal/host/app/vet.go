@@ -37,6 +37,7 @@ type vetPlan struct {
 	Tag        string   `json:"tag"`
 	Already    bool     `json:"already"`
 	Exceptions []string `json:"exceptions"`
+	Domains    []string `json:"domains"`
 	Format     string   `json:"format"`
 	SigningKey string   `json:"signing_key"`
 	Payload    string   `json:"payload"`
@@ -128,7 +129,15 @@ func (a *app) vet(args []string) int {
 		fmt.Fprintln(a.env.Stderr, "  vouches that they are reviewed false positives — the agent WILL be able to")
 		fmt.Fprintln(a.env.Stderr, "  read these values once the repo is vetted:")
 		for _, x := range p.Exceptions {
-			fmt.Fprintf(a.env.Stderr, "      %s\n", x)
+			fmt.Fprintf(a.env.Stderr, "      %s\n", visible(x))
+		}
+		ack = true
+	}
+	if len(p.Domains) > 0 {
+		fmt.Fprintf(a.env.Stderr, "\n  This repo's .sandbox/config.yaml asks for %d egress domain(s), which your overlay\n", len(p.Domains))
+		fmt.Fprintln(a.env.Stderr, "  honors (honor_repo_allowed_domains): signing opens them to the agent:")
+		for _, d := range p.Domains {
+			fmt.Fprintf(a.env.Stderr, "      %s\n", visible(d))
 		}
 		ack = true
 	}

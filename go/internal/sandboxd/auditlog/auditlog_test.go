@@ -3,6 +3,7 @@ package auditlog
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,55 @@ func TestCap(t *testing.T) {
 	if n := len(records(t, filepath.Join(root, "s-cap", Flows))); n != len(r) {
 		t.Error("a truncated log grew after reopening")
 	}
+	if g.Append(SessionEnd, nil); !g.Full() {
+		t.Error("not full")
+	}
+	if r = records(t, filepath.Join(root, "s-cap", Flows)); r[len(r)-1]["type"] != SessionEnd {
+		t.Error("the session's end is not on record")
+	}
+	h, _ := Open(root, "s-cap2", Events)
+	h.max = 10 // the end itself is what would cross the cap
+	if h.Append(SessionEnd, nil); records(t, filepath.Join(root, "s-cap2", Events))[0]["type"] != SessionEnd {
+		t.Error("the session's end was replaced")
+	}
+}
+
+// TestClip: what the agent chooses the length of does not make a record the host refuses, or fill
+// the log quickly.
+func TestClip(t *testing.T) {
+	long := strings.Repeat("a", 60<<10)
+	for _, l := range []string{`{"intercepted":true,"method":"GET","rule":"allow:x","path":"/` + long + `"}`, `{"sni":"` + long + `","port":443}`} {
+		if _, rec, ok := Flow([]byte(l)); !ok || rec["clipped"] != true || len(fmt.Sprint(rec)) > 2*MaxField {
+			t.Errorf("%v", rec)
+		}
+	}
+	if _, rec, _ := BrokerEvent([]byte(`{"type":"refused","host":"h","path":"/` + long + `"}`)); rec["clipped"] != true {
+		t.Errorf("%v", rec)
+	}
+	root := t.TempDir()
+	f, _ := Open(root, "s-big", Events)
+	f.Append("session_requested", map[string]any{"allow": strings.Split(strings.Repeat("example.com,", 9000), ","), "name": "n", "tier": 2})
+	r := records(t, filepath.Join(root, "s-big", Events))
+	if len(r) != 1 || r[0]["name"] != "n" || r[0]["tier"] != 2.0 || r[0]["clipped"] != true || r[0]["allow"] != nil {
+		t.Errorf("%v", r)
+	}
+}
+
+// TestTornLine: a write that failed part way does not swallow the next record.
+func TestTornLine(t *testing.T) {
+	root := t.TempDir()
+	f, _ := Open(root, "s-torn", Events)
+	f.Append("one", nil)
+	p := filepath.Join(root, "s-torn", Events)
+	b, _ := os.ReadFile(p)
+	os.WriteFile(p, append(b, `{"seq":2,"ty`...), 0o600)
+	g, _ := Open(root, "s-torn", Events)
+	g.Skip()
+	g.Append("three", nil)
+	b, _ = os.ReadFile(p)
+	if ls := strings.Split(string(b), "\n"); len(ls) != 4 || !strings.Contains(ls[2], `"seq":3`) {
+		t.Errorf("%q", b)
+	}
 }
 
 func TestFlow(t *testing.T) {
@@ -113,6 +163,20 @@ func TestFlow(t *testing.T) {
 		}
 		if p, _ := rec["path"].(string); strings.Contains(p, "?") || rec["x"] != nil || rec["intercepted"] != nil {
 			t.Errorf("kept more than allowed: %v", rec)
+		}
+	}
+}
+
+// TestFlowStart: a connection or request logged as it begins is a record of its own type.
+func TestFlowStart(t *testing.T) {
+	for l, want := range map[string]string{
+		`{"log":"TcpUpstreamConnected","sni":"api.github.com","port":443,"sent":0,"received":0,"start":"T"}`:                                "flow_start map[port:443 sni:api.github.com start:T]",
+		`{"log":"TcpConnectionEnd","sni":"api.github.com","port":443,"start":"T"}`:                                                          "flow map[decision:allowed port:443 sni:api.github.com start:T]",
+		`{"log":"DownstreamStart","intercepted":true,"method":"GET","path":"/a?token=x","authority":"h","status":0,"rule":"-","start":"T"}`: "request_start map[authority:h method:GET path:/a start:T]",
+	} {
+		typ, rec, ok := Flow([]byte(l))
+		if got := fmt.Sprint(typ, " ", rec); !ok || got != want {
+			t.Errorf("%s\n got %s\nwant %s", l, got, want)
 		}
 	}
 }

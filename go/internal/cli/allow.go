@@ -121,6 +121,11 @@ func cmdAllow(c *cmdCtx, args []string) {
 	// Each new domain through the block lists, before any session is touched.
 	chk := c.checks()
 	for _, d := range add {
+		if c.env.Launch.Sessions != nil {
+			if f := c.l7RulesFor(d); f != "" {
+				c.die("%s has request rules in %s, which a running session cannot take on. Start a new session with it (sandbox run --add-domain %s).", d, c.tilde(f), d)
+			}
+		}
 		var w []string
 		var err error
 		if deviation.Fixed(deviation.AllowEgressFullCheck) {

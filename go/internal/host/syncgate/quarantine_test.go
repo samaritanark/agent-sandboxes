@@ -92,11 +92,14 @@ func TestQuarantineStore(t *testing.T) {
 func TestGitRefCommand(t *testing.T) {
 	id := strings.Repeat("a", 40)
 	cmd, ok := GitRefCommand(Held{Repo: "/r/it's", Path: ".git/refs/heads/main", Op: "write"}, []byte(id+"\n"))
-	if !ok || cmd != `git -C '/r/it'\''s' update-ref refs/heads/main `+id {
+	if !ok || cmd != `git -C '/r/it'\''s' update-ref 'refs/heads/main' `+id {
 		t.Errorf("%q %v", cmd, ok)
 	}
 	if _, ok := GitRefCommand(Held{Path: ".git/refs/heads/main", Op: "write"}, []byte("$(id)")); ok {
 		t.Error("non-id accepted")
+	}
+	if cmd, _ := GitRefCommand(Held{Repo: "/r", Path: ".git/refs/heads/a;$(touch${IFS}x)", Op: "delete"}, nil); cmd != "git -C '/r' update-ref -d 'refs/heads/a;$(touch${IFS}x)'" {
+		t.Errorf("a branch name the shell would run: %s", cmd)
 	}
 	if _, ok := GitRefCommand(Held{Path: ".git/hooks/x", Op: "write"}, []byte(id)); ok {
 		t.Error("non-ref accepted")

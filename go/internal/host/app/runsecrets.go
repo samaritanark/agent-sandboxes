@@ -355,6 +355,7 @@ type runPrep struct {
 	historyRepo    string // the one of synced the agent's history is kept with ("" for the whole set)
 	opencodeConfig string
 	kube           string
+	session        string // the session ID the infra credentials were stored under ("" when there are none)
 	endpoints      []netip.AddrPort
 	pump           []pumpJob // exec-plugin clusters whose credential is renewed while attached
 }
@@ -420,8 +421,11 @@ func (a *app) prepareRun(ep driver.SSHEndpoint, args []string, archive []byte) (
 		}
 	}
 	a.pushSecrets(ep, names)
-	a.pushInfraTokens(ep, tokens, infraHosts)
-	a.pushKube(ep, clusters)
+	if len(tokens) > 0 || len(clusters) > 0 {
+		p.session = a.newSessionID()
+	}
+	a.pushInfraTokens(ep, p.session, tokens, infraHosts)
+	a.pushKube(ep, p.session, clusters)
 	if pp.OpencodeBaseURL != "" {
 		p.opencodeConfig = a.prepareOpencode(ep, pp.OpencodeBaseURL, args)
 	}
@@ -593,7 +597,7 @@ func infraHostNamed(h string, args []string) bool {
 
 // pushInfraTokens seals each infra token from its file, bound as a bearer token to the launch's
 // --infra-endpoint hosts (withheld when there are none), and pushes it.
-func (a *app) pushInfraTokens(ep driver.SSHEndpoint, tokens []infraToken, hosts []string) {
+func (a *app) pushInfraTokens(ep driver.SSHEndpoint, session string, tokens []infraToken, hosts []string) {
 	if len(tokens) == 0 {
 		return
 	}
@@ -619,7 +623,7 @@ func (a *app) pushInfraTokens(ep driver.SSHEndpoint, tokens []infraToken, hosts 
 		if err != nil {
 			a.die("infra token %s: %v", t.Path, err)
 		}
-		ref := "infra." + t.Env
+		ref := infraRef(session, t.Env)
 		sealed, err := brokerseal.SealBound(k, ref, []byte(strings.TrimRight(string(v), "\r\n")), b)
 		brokerseal.Wipe(v)
 		if err != nil {
@@ -697,6 +701,9 @@ func (a *app) syncAndMirror(ep driver.SSHEndpoint, repos []string) (synced []str
 			fmt.Fprintf(a.env.Stdout, "    %s: %d change(s) withheld or in conflict; see: sandbox sync review\n", r, n)
 		}
 		a.sayRestored("    "+r+": ", res[i].rep)
+		for _, u := range res[i].rep.Unsynced {
+			fmt.Fprintf(a.env.Stderr, "WARN: %s: not synced, so not checked, and not in the session: %s\n", r, line(u))
+		}
 		synced = append(synced, r)
 	}
 	return synced

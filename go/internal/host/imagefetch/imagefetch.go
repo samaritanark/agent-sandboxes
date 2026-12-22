@@ -62,10 +62,11 @@ type Ref struct {
 }
 
 var (
-	repoRE   = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
-	tagRE    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
-	digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	hostRE   = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
+	repoRE       = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
+	tagRE        = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	versionTagRE = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.`)
+	digestRE     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	hostRE       = regexp.MustCompile(`^[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
 )
 
 // ParseRef reads "host/repo:tag" or "host/repo@sha256:...". The registry host is required: an
@@ -363,6 +364,10 @@ func (f *Fetcher) Fetch(ctx context.Context, ref Ref, out io.Writer) (Image, err
 	version := m.Annotations[VersionAnnotation]
 	if version == "" {
 		version = m.Layers[0].Annotations[VersionAnnotation]
+	}
+	// a registry can answer a tag with any image the release workflow signed: an older one, say
+	if ref.Digest == "" && versionTagRE.MatchString(ref.Tag) && strings.TrimPrefix(ref.Tag, "v") != version {
+		return Image{}, fmt.Errorf("%s: the registry gave version %q for that tag", ref, version)
 	}
 	layer := m.Layers[0]
 	if err := os.MkdirAll(f.Cache, 0o700); err != nil {

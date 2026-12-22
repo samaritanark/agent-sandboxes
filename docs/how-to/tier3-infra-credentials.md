@@ -53,6 +53,9 @@ Limits of this build:
   endpoints on your machine](#clusters-and-endpoints-on-your-machine)). Other machines on your LAN
   or behind your VPN are reached like any other destination.
 
+The sealed copy in the VM belongs to this session alone (another session's token of the same name is
+another entry) and is deleted when the session ends, or within an hour or so if it never starts.
+
 Credential lifetime is still yours to manage: revoke a token at its issuer when you are done.
 `run` reminds you when a session that held one ends.
 
@@ -101,8 +104,9 @@ How it works in v3, and how it differs from v2:
   credential that outlives the session. It also reads the body of every create, update, and patch
   and refuses one that asks for a privileged container, a `hostPath` volume, or the node's network,
   PID, or IPC namespace (in a pod, any controller's pod template, a custom resource that embeds one,
-  or a JSON patch), since each lets a container out onto the node; a body it cannot read (YAML that
-  is not JSON, protobuf) is refused too. `kubectl exec`, `logs -f`, `port-forward`, and watches
+  or a JSON patch), since each lets a container out onto the node; a body it cannot read with
+  certainty (YAML that is not JSON, protobuf, a key given twice) is refused too, and so is a
+  connection upgrade on any call but `exec`, `attach`, and `port-forward`. `kubectl exec`, `logs -f`, `port-forward`, and watches
   work.
 - **A warning when the identity can do anything:** at launch the host runs `kubectl auth can-i '*'
   '*' --all-namespaces` with your kubeconfig and warns on `yes` (cluster-admin or an equivalent).

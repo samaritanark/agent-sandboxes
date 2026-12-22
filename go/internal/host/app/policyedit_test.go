@@ -149,6 +149,12 @@ func TestLaunchRestoresPolicy(t *testing.T) {
 	if _, err := os.Stat(f); err == nil || !strings.Contains(out.String(), "the VM's copy had its own .betterleaksignore; using yours.") {
 		t.Errorf("next launch: %v\n%s", err, out.String())
 	}
+	os.Mkdir(filepath.Join(vmdir, "k"), 0o755)
+	os.WriteFile(filepath.Join(repo, "k"), []byte("x\n"), 0o644)
+	out.Reset()
+	if a.syncAndMirror(driver.SSHEndpoint{}, []string{repo}); !strings.Contains(out.String(), "not checked, and not in the session: k") {
+		t.Errorf("an unsynced file: %s", out.String())
+	}
 	for i, s := range tr.scripts {
 		if live := strings.Contains(s, "__sync-agent") && !strings.Contains(s, "chown"); live && i < 3 {
 			t.Errorf("script %d of a launch does not take the policy files: %s", i, s)

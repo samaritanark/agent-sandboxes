@@ -57,7 +57,8 @@ rules:
 Each rule is one line, a JSON object (also valid YAML), under `rules:`:
 
 - `host`: one exact name, `*.example.com` (one label under it), or `*` (every intercepted host;
-  deny rules only).
+  deny rules only). A wildcard also holds for a name under it that the session's allowlist has
+  only by its exact name.
 - `methods`: the methods it covers (none: every method).
 - `path_patterns`: globs over the path. `*` matches within one segment, `**` (a whole segment)
   any number of segments, and everything else itself. A pattern may end in a query part,
@@ -77,6 +78,18 @@ allow rule cannot reopen a baseline deny.
 
 A rule never widens the allowlist: one for a host the session cannot reach is left out and named.
 A file that does not parse stops the run (a rule you wrote is never dropped quietly).
+
+Three more things follow from interception:
+
+- A request whose path percent-encodes a character that needs no encoding (`%61` for `a`, `%2E`
+  for `.`) is refused on a host with rules: the server would read it as the plain character, and a
+  pattern would not. A rule compares the path as written otherwise, so for a server that ignores
+  part of a path (`;` parameters, letter case), write the pattern to cover that, or allow only
+  what you need.
+- With `*.example.com` allowed and a name under it on a block list, a request that names the
+  blocked host on another name's connection is refused.
+- `sandbox allow` refuses a name that has rules in either file: a running session's gateway cannot
+  take them on. Start a new session with it.
 
 ## The registry warning
 

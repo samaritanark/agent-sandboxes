@@ -116,8 +116,8 @@ PERSISTENT EXTRAS:
   so a repo cannot widen its own egress (the launch prints what it requested).
   Set honor_repo_allowed_domains: true in your team overlay to honor each repo's
   list — and even then only its VETTED committed entries (the domains in the
-  repo's signed HEAD, while an attestation verifies), so an agent editing the
-  working-tree config still cannot self-grant a host without a human re-vetting.
+  repo's attested commit, while the attestation verifies), so an agent that edits
+  or commits the config still cannot self-grant a host without a human re-vetting.
 
 SECRET GATE (tier 2/3):
   Before launch, each --repo is scanned with betterleaks. A secret in a

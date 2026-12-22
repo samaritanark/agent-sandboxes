@@ -28,6 +28,7 @@ type Plan struct {
 	Tag        string   `json:"tag"`
 	Already    bool     `json:"already,omitempty"`
 	Exceptions []string `json:"exceptions,omitempty"`  // file:line:rule of each accepted finding
+	Domains    []string `json:"domains,omitempty"`     // egress the commit asks for, where the overlay honors it
 	Format     string   `json:"format"`                // "ssh" or "gpg" (the trust root's)
 	SigningKey string   `json:"signing_key,omitempty"` // vetting_signing_key as written; the host expands ~
 	Payload    string   `json:"payload,omitempty"`
@@ -61,7 +62,11 @@ func (a Attester) Prepare(repo, msg, tagger string) (Plan, error) {
 		return Plan{}, fmt.Errorf("%s is not a git repository — nothing to attest.", repo)
 	}
 	if a.RequireCleanWorktree() == "true" {
-		if st, _ := vgit(real, "status", "--porcelain"); trimNL(st) != "" {
+		dirty, err := dirtyTree(real)
+		if err != nil {
+			return Plan{}, fmt.Errorf("cannot tell whether %s has uncommitted changes: %w", repo, err)
+		}
+		if dirty {
 			return Plan{}, fmt.Errorf("%s has a dirty working tree and vetting_require_clean_worktree\n"+
 				"       is set. Commit, stash (git stash -u), or remove the changes first —\n"+
 				"       the attestation must describe exactly the reviewed tree.", repo)
@@ -91,6 +96,11 @@ func (a Attester) Prepare(repo, msg, tagger string) (Plan, error) {
 		return Plan{}, err
 	}
 	p.Exceptions = exc
+	if config.HonorRepoAllowedDomains(a.Env) {
+		if p.Domains, err = configListAt(repo, head, "extra_allowed_domains"); err != nil {
+			return Plan{}, fmt.Errorf("%s: the egress domains this would sign for cannot be read: %w", repo, err)
+		}
+	}
 	p.Payload = Payload(head, p.Tag, tagger, msg)
 	return p, nil
 }
@@ -98,7 +108,10 @@ func (a Attester) Prepare(repo, msg, tagger string) (Plan, error) {
 // acceptedExceptions is the scan half of _vetting_acknowledge_exceptions: the findings the repo's
 // recorded exceptions accept, which the signature would let the agent read.
 func (a Attester) acceptedExceptions(realRepo, repo string) ([]string, error) {
-	entries := CommittedIgnoreFingerprints(repo, "")
+	entries, err := committedIgnore(repo, "HEAD")
+	if err != nil {
+		return nil, fmt.Errorf("%s: the exceptions this would sign for cannot be read: %w", repo, err)
+	}
 	if len(entries) == 0 {
 		return nil, nil
 	}

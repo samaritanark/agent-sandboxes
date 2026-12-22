@@ -284,6 +284,11 @@ func (e *Engine) syncGit(hg *hostGit, repo *gitref.Repo, st *State, host, vm map
 			if err := hg.writeAtomic(key, []byte(d.New+"\n")); err != nil {
 				return err
 			}
+			if d.Old == "" { // a new branch: compared with what is checked out
+				h, _ := hostRead(".git/HEAD")
+				d.Old = hostRefs[strings.TrimPrefix(strings.TrimSpace(string(h)), "ref: ")]
+			}
+			e.moved = append(e.moved, d)
 			hostRefs[d.Ref] = d.New
 			g.Refs[d.Ref] = d.New
 			rep.ToHost = append(rep.ToHost, key)
@@ -485,9 +490,16 @@ func (e *Engine) syncIndex(hg *hostGit, st *State, host, vm map[string]string, r
 		}
 		return ix.Entries
 	}
-	hostB, _ := hg.ReadFile(".git/index")
-	if hFP == "" {
-		hostB = nil
+	var hostB []byte
+	if hFP != "" {
+		var err error
+		if hostB, err = hg.ReadFile(".git/index"); err == nil && len(hostB) > 0 {
+			_, err = syncgate.ParseIndex(hostB, idLen)
+		}
+		if err != nil { // merged as if it were empty, it would be overwritten
+			e.note("staging is not synced: your index cannot be read: " + err.Error())
+			return nil
+		}
 	}
 	var vmB []byte
 	if vFP != "" {

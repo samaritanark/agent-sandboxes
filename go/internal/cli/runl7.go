@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/config"
+	"github.com/samaritanark/agent-sandboxes/go/internal/egressmatch"
 	"github.com/samaritanark/agent-sandboxes/go/internal/l7"
 	"github.com/samaritanark/agent-sandboxes/go/internal/sessionspec"
 )
@@ -23,15 +24,19 @@ import (
 // EgressRulesFile is the rules file's name in the overlay and in ~/.sandbox.
 const EgressRulesFile = "egress-rules.yaml"
 
-// l7Rules adds the overlay's and the operator's rules to spec's egress and returns run's lines.
-func (c *cmdCtx) l7Rules(spec *sessionspec.Spec) []string {
-	var lines []string
-	type source struct{ what, path string }
-	var srcs []source
+// l7Source is one rules file.
+type l7Source struct {
+	what, path string
+	rules      []l7.Rule
+}
+
+// l7Sources reads the overlay's and the operator's rules files, those that exist.
+func (c *cmdCtx) l7Sources() []l7Source {
+	var srcs, out []l7Source
 	if ov := config.ResolveOverlayPath(c.env.Env); ov != "" {
-		srcs = append(srcs, source{"overlay", filepath.Join(ov, EgressRulesFile)})
+		srcs = append(srcs, l7Source{what: "overlay", path: filepath.Join(ov, EgressRulesFile)})
 	}
-	srcs = append(srcs, source{"operator", filepath.Join(c.env.Home, ".sandbox", EgressRulesFile)})
+	srcs = append(srcs, l7Source{what: "operator", path: filepath.Join(c.env.Home, ".sandbox", EgressRulesFile)})
 	for _, src := range srcs {
 		b, err := os.ReadFile(src.path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -40,15 +45,51 @@ func (c *cmdCtx) l7Rules(spec *sessionspec.Spec) []string {
 		if err != nil {
 			c.die("cannot read the %s's L7 rules %s: %v", src.what, src.path, err)
 		}
-		rules, err := l7.ParseRules(b, src.what+" rules", false)
-		if err != nil {
+		if src.rules, err = l7.ParseRules(b, src.what+" rules", false); err != nil {
 			c.die("the %s's L7 rules in %s: %v", src.what, src.path, err)
 		}
+		out = append(out, src)
+	}
+	return out
+}
+
+// l7RulesFor names a rules file with a rule for name, or "": a running session's gateway cannot
+// take on the rules of a name `sandbox allow` adds.
+func (c *cmdCtx) l7RulesFor(name string) string {
+	n := egressmatch.Normalize(name)
+	for _, src := range c.l7Sources() {
+		for _, r := range src.rules {
+			rh := egressmatch.Normalize(r.Host)
+			if r.Host != l7.AnyHost && (rh == n || l7.HostMatches(r.Host, n) || strings.HasPrefix(n, "*") && egressmatch.Allowed(rh, n)) {
+				return src.path
+			}
+		}
+	}
+	return ""
+}
+
+// l7Rules adds the overlay's and the operator's rules to spec's egress and returns run's lines.
+func (c *cmdCtx) l7Rules(spec *sessionspec.Spec) []string {
+	var lines []string
+	for _, src := range c.l7Sources() {
 		var kept int
 		var off []string
-		for _, r := range rules {
+		for _, r := range src.rules {
 			if r.Host != l7.AnyHost && !reachableL7(r.Host, spec.Egress) {
-				off = append(off, r.Host)
+				// a wildcard the allowlist does not have still holds for the names under it that it has
+				covered := false
+				for _, a := range spec.Egress.Allow {
+					if h := egressmatch.Normalize(a); !strings.Contains(h, "*") && l7.HostMatches(r.Host, h) && reachableL7(h, spec.Egress) {
+						one := r
+						one.Host, covered = h, true
+						spec.Egress.L7 = append(spec.Egress.L7, one)
+					}
+				}
+				if covered {
+					kept++
+				} else {
+					off = append(off, r.Host)
+				}
 				continue
 			}
 			spec.Egress.L7 = append(spec.Egress.L7, r)

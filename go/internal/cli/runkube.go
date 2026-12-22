@@ -63,7 +63,7 @@ func (c *cmdCtx) hostEndpoints(spec *sessionspec.Spec) []string {
 }
 
 // KubeRef is cluster n's credential in the broker store.
-func KubeRef(n int) string { return fmt.Sprintf("infra.kube.%d", n) }
+func KubeRef(session string, n int) string { return InfraRef(session, fmt.Sprintf("kube.%d", n)) }
 
 // Where the agent finds its kubeconfig: a read-only directory of its own under ~/.kube (which stays
 // writable for kubectl's caches), named by KUBECONFIG; and the gateway's CA in the guest
@@ -162,7 +162,7 @@ func (c *cmdCtx) lookupHost(h string) ([]netip.Addr, error) {
 }
 
 // bindKube puts the clusters in the spec: each gateway name on the allowlist, each credential's
-// binding (the host sealed it as infra.kube.<n>, bound to that name), and the agent's kubeconfig,
+// binding (the host sealed it as infra.<session>.kube.<n>, bound to that name), and the agent's kubeconfig,
 // which it returns with the report lines.
 func (c *cmdCtx) bindKube(spec *sessionspec.Spec, ks []KubeCluster) ([]byte, []string) {
 	var lines []string
@@ -178,7 +178,7 @@ func (c *cmdCtx) bindKube(spec *sessionspec.Spec, ks []KubeCluster) ([]byte, []s
 	var clusters, contexts, users []map[string]any
 	for i, k := range ks {
 		name := sessionspec.KubeName(i)
-		ref := KubeRef(i)
+		ref := KubeRef(c.env.Getenv(SessionIDEnv), i)
 		inject := map[string]string{"token": "bearer", "mtls": "mtls"}[k.Auth]
 		if c.env.CredentialBinding == nil {
 			c.die("'run' with --infra-kubeconfig needs the sandbox VM's credential broker.")

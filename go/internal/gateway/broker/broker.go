@@ -13,6 +13,8 @@ package broker
 
 import (
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -203,7 +205,6 @@ func (s *Set) Decide(r Request) Outcome {
 	}
 
 	// after an upgrade the broker sees raw frames: it can scrub WebSocket's (FrameScrubber), and
-	// no other protocol's, so any other upgrade never carries an injected value (fail closed)
 	// no other protocol's, so any other upgrade never carries an injected value (fail closed). A
 	// cluster's API (a tier 3 gateway name) also takes SPDY/3.1, which kubectl exec, attach, and
 	// port-forward use with API servers that predate WebSocket streaming: the API server never
@@ -212,6 +213,11 @@ func (s *Set) Decide(r Request) Outcome {
 		v := strings.TrimSpace(h.Value)
 		if h.Name == "upgrade" && !strings.EqualFold(v, "websocket") && !(strings.EqualFold(v, "SPDY/3.1") && allKube(bound)) {
 			return refuse("refused", bound[0].Ref, "a protocol upgrade other than WebSocket on a brokered destination cannot be scrubbed")
+		}
+		// what follows an upgrade is not inspected, so on a cluster's API only the calls that stream
+		// may ask for one: on any other the server ignores it and reads an ordinary request
+		if p, _, _ := strings.Cut(r.Path, "?"); h.Name == "upgrade" && allKube(bound) && !kubeStreamRE.MatchString(p) {
+			return refuse("refused", bound[0].Ref, "a protocol upgrade on a cluster API call that does not stream")
 		}
 	}
 	out := Outcome{RemoveHeaders: removals(r.Headers)}
@@ -260,6 +266,13 @@ func (s *Set) Decide(r Request) Outcome {
 		out.Injected = true
 	}
 	if out.Injected {
+		// a credential of the client's own beside the placeholder does not go with it (cookies do:
+		// the services' own set them)
+		for _, h := range r.Headers {
+			if h.Name != "cookie" && slices.Contains(credentialHeaders, h.Name) && !slices.Contains(out.RemoveHeaders, h.Name) {
+				out.RemoveHeaders = append(out.RemoveHeaders, h.Name)
+			}
+		}
 		var refs []string // each credential once, however many of its bindings apply
 		for _, b := range bound {
 			if !slices.Contains(refs, b.Ref) {
@@ -286,6 +299,9 @@ func (s *Set) Decide(r Request) Outcome {
 	out.RemoveHeaders = keep
 	return out
 }
+
+// kubeStreamRE matches the cluster API calls that stream over an upgraded connection.
+var kubeStreamRE = regexp.MustCompile(`^/api/v1/namespaces/[^/]+/pods/[^/]+/(exec|attach|portforward)$`)
 
 // kubeDomain is the domain of tier 3 clusters' gateway names (sessionspec.KubeGatewayDomain).
 const kubeDomain = ".gw.sandbox.internal"
@@ -460,11 +476,32 @@ func (s *Set) Reflections() []Replacement {
 		forms := []string{b.Value, url.QueryEscape(b.Value), url.PathEscape(b.Value),
 			base64.StdEncoding.EncodeToString([]byte(b.Value)), base64.RawStdEncoding.EncodeToString([]byte(b.Value)),
 			base64.URLEncoding.EncodeToString([]byte(b.Value)), base64.RawURLEncoding.EncodeToString([]byte(b.Value))}
+		j, _ := json.Marshal(b.Value) // as a JSON string, and with "/" escaped as some encoders do
+		js := strings.Trim(string(j), `"`)
+		forms = append(forms, js, strings.ReplaceAll(js, "/", `\/`), hex.EncodeToString([]byte(b.Value)), strings.ToUpper(hex.EncodeToString([]byte(b.Value))))
+		forms = append(forms, insideBase64(b.Value)...)
 		for _, f := range forms {
 			add(f, b.Placeholder)
 		}
 		if b.Inject == "basic" && strings.Contains(b.Value, ":") {
 			add(base64.StdEncoding.EncodeToString([]byte(b.Value)), b.Placeholder)
+		}
+	}
+	return out
+}
+
+// insideBase64 is how v reads inside the base64 of a longer text (an Authorization header or a
+// "user:password" echoed encoded): the characters that depend on v alone, at each of the three
+// places v can begin in a group. A short value gives none: too little of it is certain.
+func insideBase64(v string) []string {
+	if len(v) < 12 {
+		return nil
+	}
+	var out []string
+	for pad, drop := range []int{0, 2, 3} {
+		n := (pad + len(v)) * 8 / 6 // whole characters before what follows v has a part
+		for _, e := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+			out = append(out, e.EncodeToString(append(make([]byte, pad), v...))[drop:n])
 		}
 	}
 	return out

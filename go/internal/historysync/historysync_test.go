@@ -278,3 +278,71 @@ func TestRekey(t *testing.T) {
 		}
 	}
 }
+
+// TestParentLink: a link in place of a directory never leads an exchange into another tier's
+// history, to read, write, or delete there, also when it takes the directory's place in between.
+func TestParentLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege there")
+	}
+	dir := t.TempDir()
+	t2, t3 := "claude/tier2/"+k, "claude/tier3/"+k
+	at := func(p string) string { return filepath.Join(dir, filepath.FromSlash(p)) }
+	os.MkdirAll(at(t3+"/g/memory"), 0o755)
+	os.MkdirAll(at(t2), 0o755)
+	secret := at(t3 + "/g/memory/M.md")
+	os.WriteFile(secret, []byte("tier 3"), 0o600)
+	os.Chtimes(secret, time.Unix(1, 0), time.Unix(1, 0))
+	os.Symlink("../../tier3/"+k+"/g", at(t2+"/g"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	p := t2 + "/g/memory/M.md"
+	var buf bytes.Buffer
+	if err := WriteTar(&buf, root, []string{p}, nil); err != nil || bytes.Contains(buf.Bytes(), []byte("tier 3")) {
+		t.Errorf("read through the link: %v", err)
+	}
+	sink := Sink{Root: root, UID: -1}
+	if ok, err := sink.Delete(p); ok || err != nil {
+		t.Errorf("deleted through the link: %v %v", ok, err)
+	}
+	if _, err := sink.receive(p, 3, time.Unix(9, 0), bytes.NewReader([]byte("new"))); err == nil {
+		t.Error("written through the link")
+	}
+	if b, _ := os.ReadFile(secret); string(b) != "tier 3" {
+		t.Errorf("the other tier's file is %q", b)
+	}
+	// swapped after the check: what was opened is not what was looked at
+	parent, _ := root.OpenRoot(t2)
+	defer parent.Close()
+	os.Remove(at(t2 + "/g"))
+	os.Mkdir(at(t2+"/g"), 0o755)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			os.Rename(at(t2+"/g"), at(t2+"/h"))
+			os.Symlink("../../tier3/"+k+"/g", at(t2+"/g"))
+			os.Remove(at(t2 + "/g"))
+			os.Rename(at(t2+"/h"), at(t2+"/g"))
+		}
+	}()
+	want, _ := os.Stat(at(t3 + "/g"))
+	for i := 0; i < 3000; i++ {
+		if r, err := openChild(parent, "g", false, false, -1); err == nil {
+			if st, err := r.Stat("."); err == nil && os.SameFile(st, want) {
+				t.Error("the other tier's directory was opened")
+			}
+			r.Close()
+		}
+	}
+	close(stop)
+	<-done
+}

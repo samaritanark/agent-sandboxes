@@ -60,7 +60,7 @@ echo '{"kind":"ExecCredential","apiVersion":"client.authentication.k8s.io/v1","s
 	key, _ := k.Load()
 	sealed := false
 	for i, c := range tr.ctl {
-		if len(c) == 3 && c[2] == "infra.kube.0" {
+		if len(c) == 3 && infraRE.ReplaceAllString(c[2], "infra.") == "infra.kube.0" {
 			v, b, _, err := brokerseal.OpenBound(key, c[2], tr.ctlIn[i])
 			sealed = err == nil && string(v) == "exec-tok-x1" && b.Inject == "bearer"
 		}
@@ -157,11 +157,11 @@ func TestPump(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if len(tr.ctl) != 2 || tr.ctl[0][1] != "broker-put" || tr.ctl[0][2] != "infra.kube.0" || tr.ctl[1][1] != "rebind" || tr.ctl[1][2] != id {
+	if len(tr.ctl) != 2 || tr.ctl[0][1] != "broker-put" || tr.ctl[0][2] != kubeRef(id, 0) || tr.ctl[1][1] != "rebind" || tr.ctl[1][2] != id {
 		t.Fatalf("ctl %q", tr.ctl)
 	}
 	key, _ := k.Load()
-	v, b, _, err := brokerseal.OpenBound(key, "infra.kube.0", tr.ctlIn[0])
+	v, b, _, err := brokerseal.OpenBound(key, kubeRef(id, 0), tr.ctlIn[0])
 	if err != nil || string(v) != "renewed-tok" || b.Inject != "bearer" || len(b.Hosts) != 1 || b.Hosts[0] != "kube-0.gw.sandbox.internal" {
 		t.Errorf("sealed %q %+v %v", v, b, err)
 	}

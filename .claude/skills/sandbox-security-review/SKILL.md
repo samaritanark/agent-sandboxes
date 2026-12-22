@@ -32,6 +32,42 @@ eviction blast-radius — none of which the generic harness could ever surface.
 This skill exists to review the surface that actually matters here, and to catch
 those classes before an external reviewer does.
 
+## Which product is in the diff: v3 (`go/`, `image/`) or v2 (`bin/`, `lib/`)
+
+The invariants below hold for both; most of their mechanics and examples are v2's (pods, Cilium,
+k3s). For a v3 diff, review these places, and read `docs/explanation/architecture.md` and the "Start
+here" section of `docs/design/spikes/S8.md` first:
+
+| Invariant | Where it lives in v3 |
+| --- | --- |
+| 1 containment | `go/internal/sandboxd` (runtime, daemon, netsetup), `go/cmd/sandboxd`, and on the operator's machine the **sync gate**: `go/internal/host/{syncgate,syncengine}`, `go/internal/historysync` |
+| 2 egress | `go/internal/gateway` (authz, resolver, envoyconf), `go/internal/{egressmatch,l7,kubeapi}`, `go/internal/host/netd` |
+| 3 audit | `go/internal/sandboxd/auditlog`, `go/internal/host/auditpull`, Envoy's access log (`envoyconf`) |
+| 4 credentials | `go/internal/gateway/broker`, `go/internal/brokerseal`, `go/internal/sandboxd/brokerstore`, `daemon.end` |
+| 5 gates | `go/internal/{gate,vetting,checks,link}`, `go/cmd/sandbox-vm` (they run in the VM, on the VM's copy) |
+| 6 claims | `PRINCIPLES.md`, `docs/`, `go/internal/helptext`, comments |
+| 7 lifecycle | `go/internal/sandboxd/{daemon,journal,limits}`, `go/internal/host/app/upgrade.go` |
+| supply chain | `.github/workflows/`, `image/artifacts.lock`, `image/packages.*.lock`, `go/internal/host/{imagefetch,imagesig}` |
+
+What the v3 agent controls, beyond the list below: **every byte of the VM's copy of a repository,
+its `.git` included** (refs, objects, replace refs, index, config), directory and file *names*, and
+what any path is from one moment to the next. Questions that have found real problems here:
+
+- Does a gate believe something the copy says about itself? Authority must come from the host, or
+  from a signature checked down to the bytes it is used for.
+- Is a path checked and then used by name again? A link can take its place in between; open it once,
+  without following links, and use what was opened. `os.Root` stops an escape from the root, not a
+  link to somewhere else inside it.
+- Is agent-chosen text (a name, a branch, a path) put into a config file, a regex, a shell command,
+  or a terminal without escaping?
+- Is a body, path, or header read by a different parser here than at its destination (duplicate
+  keys, trailing data, YAML that begins like JSON, percent-encoding, an upgrade header)?
+- What does the first failing step of a teardown skip? Stopping the microVM and gateway comes before
+  the journal, the log, and cleanup, and an error must not end the attempt.
+- What happens when the disk or a log is full? A session that cannot be recorded must end.
+- Is a deny list applied at every place a name can appear (SNI, `Host`, a wildcard's siblings)?
+- What does a repository gain by being *nested* (submodules, worktrees, an embedded bare repository)?
+
 ## The threat model (do not re-derive it — load it)
 
 Read, don't restate: **`PRINCIPLES.md` (§ Threat model, § Tier model, §

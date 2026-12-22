@@ -46,7 +46,7 @@ func TestProtectGit(t *testing.T) {
 	if out, _ := run(full, "config", "core.pager"); strings.TrimSpace(out) != "cat" {
 		t.Errorf("pager %q", out)
 	}
-	if out, _ := run(full, "config", "user.name"); strings.TrimSpace(out) != "t" || env["GIT_CONFIG_COUNT"] != "8" {
+	if out, _ := run(full, "config", "user.name"); strings.TrimSpace(out) != "t" || env["GIT_CONFIG_COUNT"] != "9" || env["GIT_NO_REPLACE_OBJECTS"] != "1" || env["GIT_GRAFT_FILE"] != "/dev/null" {
 		t.Errorf("earlier entries: %q %v", out, env)
 	}
 	// without it, the hook runs (the test can see a hook run)

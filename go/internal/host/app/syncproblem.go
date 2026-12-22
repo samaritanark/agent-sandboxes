@@ -90,19 +90,19 @@ func (a *app) printSyncProblems() bool {
 	for _, p := range ps {
 		since := p.Since.Local().Format("2006-01-02 15:04:05")
 		if p.Error != "" {
-			fmt.Fprintf(a.env.Stderr, "WARNING: the sync of %s has failed since %s: %s\n", p.Repo, since, p.Error)
+			fmt.Fprintf(a.env.Stderr, "WARNING: the sync of %s has failed since %s: %s\n", p.Repo, since, line(p.Error))
 			continue
 		}
 		if len(p.Unsynced) > 0 {
 			fmt.Fprintf(a.env.Stderr, "WARNING: the sync of %s has left changes out of the VM copy since %s:\n", p.Repo, since)
 			for _, u := range p.Unsynced {
-				fmt.Fprintf(a.env.Stderr, "  %s\n", u)
+				fmt.Fprintf(a.env.Stderr, "  %s\n", line(u))
 			}
 		}
 		for _, b := range p.Diverged {
 			fmt.Fprintf(a.env.Stderr, "WARNING: branch %s of %s has moved apart in your checkout and the VM since %s.\n"+
 				"  The VM keeps the agent's, which does not see yours, until you apply its update below or\n"+
-				"  move your branch to match.\n", b, p.Repo, since)
+				"  move your branch to match.\n", line(b), p.Repo, since)
 		}
 	}
 	if len(ps) > 0 {

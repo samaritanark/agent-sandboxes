@@ -51,6 +51,36 @@ func TestL7Rules(t *testing.T) {
 	}
 }
 
+// TestL7WildcardOverExact: a wildcard's rule holds for each name under it the allowlist has, though
+// the allowlist does not have the wildcard; a name with rules cannot join a running session.
+func TestL7WildcardOverExact(t *testing.T) {
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".sandbox"), 0o700)
+	os.WriteFile(filepath.Join(home, ".sandbox", EgressRulesFile), []byte("rules:\n"+
+		`  - {"host": "*.corp.example", "methods": ["PUT"], "action": "deny"}`+"\n"), 0o644)
+	var errs strings.Builder
+	c := &cmdCtx{env: Env{Env: config.Env{Home: home}}, stdout: io.Discard, stderr: &errs}
+	spec := &sessionspec.Spec{Egress: sessionspec.Egress{Allow: []string{"NPM.corp.example", "a.b.corp.example", "other.org"}, BlockDomains: []string{"x.corp.example"}}}
+	lines := c.l7Rules(spec)
+	if len(spec.Egress.L7) != 1 || spec.Egress.L7[0].Host != "npm.corp.example" || spec.Egress.L7[0].Methods[0] != "PUT" || strings.Contains(lines[0], "left out") {
+		t.Errorf("%+v %q", spec.Egress.L7, lines)
+	}
+	for n, want := range map[string]bool{"git.corp.example": true, "*.corp.example": true, "**.example": true, "*.other.org": false, "corp.example": false, "GIT.corp.example.": true} {
+		if got := c.l7RulesFor(n) != ""; got != want {
+			t.Errorf("%s: %v", n, got)
+		}
+	}
+	c.env.Launch.Sessions = fakeAllowSessions{}
+	os.MkdirAll(filepath.Join(home, "logs", "s-1"), 0o755)
+	os.WriteFile(filepath.Join(home, "logs", "s-1", "session.json"), []byte("{}"), 0o644)
+	c.env.LogsDir = filepath.Join(home, "logs")
+	if rc := runDie(func() { cmdAllow(c, []string{"s-1", "--add-domain", "git.corp.example"}) }); rc != 1 || !strings.Contains(errs.String(), "has request rules") {
+		t.Errorf("%d %s", rc, errs.String())
+	}
+}
+
+type fakeAllowSessions struct{ Sessions }
+
 // runDie runs f, which may die, and returns the status it died with (0 if it returned).
 func runDie(f func()) (status int) {
 	defer func() {

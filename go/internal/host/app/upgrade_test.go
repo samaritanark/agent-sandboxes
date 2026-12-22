@@ -136,6 +136,47 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
+// TestUpgradeChecksHostRecord: the version an upgrade is compared with is this machine's own record,
+// also when the VM is stopped and whatever a running VM says it is.
+func TestUpgradeChecksHostRecord(t *testing.T) {
+	img := filepath.Join(t.TempDir(), "new.raw")
+	head := make([]byte, 1024)
+	copy(head[512:], "EFI PART")
+	os.WriteFile(img, head, 0o644)
+	rel := func(v string) string { return "IMAGE_VERSION=" + v + "\nCONTROL_API=1\n" }
+	for name, c := range map[string]struct {
+		state             driver.State
+		recorded, says    string
+		next, after, want string
+		rc                int
+	}{
+		"stopped, older":          {driver.Stopped, "3.0.5", "3.0.5", "3.0.1", "3.0.5", "older than the installed 3.0.5", 1},
+		"stopped, newer":          {driver.Stopped, "3.0.5", "3.0.5", "3.0.6", "3.0.6", "", 0},
+		"stopped, no record":      {driver.Stopped, "", "3.0.5", "3.0.1", "3.0.1", "no record of its image's version", 0},
+		"running, claims newer":   {driver.Running, "3.0.5", "99.0.0", "3.0.6", "3.0.6", "", 0},
+		"running, claims older":   {driver.Running, "3.0.5", "1.0.0", "3.0.1", "3.0.5", "older than the installed 3.0.5", 1},
+		"running, without record": {driver.Running, "", "3.0.5", "3.0.1", "", "older than the installed 3.0.5", 1},
+	} {
+		state := t.TempDir()
+		if c.recorded != "" {
+			os.MkdirAll(filepath.Join(state, "vm"), 0o700)
+			os.WriteFile(filepath.Join(state, installedImageFile), []byte(c.recorded+"\n"), 0o600)
+		}
+		tr := &fakeTransport{}
+		d := &diskDriver{Mock: &driver.Mock{State: c.state}, tr: tr, current: rel(c.says), next: rel(c.next)}
+		d.apply()
+		var out, errb bytes.Buffer
+		clock := time.Unix(1800000000, 0)
+		rc := Run(context.Background(), []string{"upgrade", "--image", img}, Env{Driver: d, Transport: tr, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb, StateDir: state,
+			Now:     func() time.Time { clock = clock.Add(10 * time.Millisecond); return clock },
+			Install: InstallDeps{ReadyTimeout: 30 * time.Millisecond, Poll: 5 * time.Millisecond}})
+		b, _ := os.ReadFile(filepath.Join(state, installedImageFile))
+		if rc != c.rc || !strings.Contains(errb.String(), c.want) || strings.TrimSpace(string(b)) != c.after {
+			t.Errorf("%s: %d, record %q\n%s", name, rc, b, errb.String())
+		}
+	}
+}
+
 func TestOlderVersion(t *testing.T) {
 	for _, c := range []struct {
 		a, b  string

@@ -76,6 +76,23 @@ func (sandboxd) List() ([]cli.SessionState, error) {
 	return out, nil
 }
 
+func (sandboxd) Ended() ([]cli.EndedSession, error) {
+	resp, err := daemon.Call(context.Background(), daemon.Socket, daemon.Request{Op: "list"})
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach sandboxd: %w", err)
+	}
+	if !resp.OK {
+		return nil, errors.New(strings.TrimSpace(resp.Error))
+	}
+	var out []cli.EndedSession
+	for _, s := range resp.Sessions {
+		if s.Ended != nil {
+			out = append(out, cli.EndedSession{ID: s.ID, Reason: s.EndReason, At: *s.Ended})
+		}
+	}
+	return out, nil
+}
+
 func (sandboxd) Live(id string) (bool, error) {
 	resp, err := daemon.Call(context.Background(), daemon.Socket, daemon.Request{Op: "list"})
 	if err != nil {

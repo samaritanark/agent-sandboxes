@@ -52,7 +52,8 @@ jobs:
   version:
     name: Version
     # Gitea mirrors GitHub and would read this file too; releases only ever happen on github.com.
-    if: github.server_url == 'https://github.com'
+    # A manual run from another branch must not take a version number or publish anything.
+    if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

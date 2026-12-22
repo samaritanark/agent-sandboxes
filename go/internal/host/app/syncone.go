@@ -253,16 +253,16 @@ func (a *app) syncOnce(args []string) int {
 		repo, ws, len(rep.ToVM), len(rep.ToHost), len(rep.Quarantined), len(rep.Conflicts))
 	a.sayRestored("  ", rep)
 	for _, l := range rep.Ledger {
-		fmt.Fprintf(a.env.Stdout, "  %s\n", l)
+		fmt.Fprintf(a.env.Stdout, "  %s\n", line(l))
 	}
 	for _, n := range rep.Notes {
-		fmt.Fprintf(a.env.Stdout, "  note: %s\n", n)
+		fmt.Fprintf(a.env.Stdout, "  note: %s\n", line(n))
 	}
 	for _, u := range rep.Unsynced {
-		fmt.Fprintf(a.env.Stderr, "WARNING: not synced to the VM (tried again next pass): %s\n", u)
+		fmt.Fprintf(a.env.Stderr, "WARNING: not synced to the VM (tried again next pass): %s\n", line(u))
 	}
 	for _, b := range rep.Diverged {
-		fmt.Fprintf(a.env.Stderr, "WARNING: branch %s moved apart in your checkout and the VM; the VM keeps the agent's until you settle it (sandbox sync review)\n", b)
+		fmt.Fprintf(a.env.Stderr, "WARNING: branch %s moved apart in your checkout and the VM; the VM keeps the agent's until you settle it (sandbox sync review)\n", line(b))
 	}
 	if len(rep.Quarantined)+len(rep.Conflicts) > 0 {
 		fmt.Fprintln(a.env.Stdout, "  See: sandbox sync review")

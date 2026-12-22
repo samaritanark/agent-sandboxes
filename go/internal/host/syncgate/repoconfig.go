@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -109,4 +111,121 @@ func realPrefix(p string) string {
 		}
 		rest = filepath.Join(filepath.Base(q), rest)
 	}
+}
+
+// execKey matches the git settings whose value git runs, or reads more settings from.
+var execKey = regexp.MustCompile(`^(include(if\..*)?\.path|alias\..*|core\.(fsmonitor|pager|editor|sshcommand|askpass|gitproxy|attributesfile|hookspath)|` +
+	`sequence\.editor|pager\..*|diff\.(external|.*\.(command|textconv))|filter\..*\.(clean|smudge|process)|merge\..*\.driver|` +
+	`(difftool|mergetool|browser|man)\..*\.(cmd|path)|gpg\.(.*\.)?(program|defaultkeycommand)|credential\.(.*\.)?helper|` +
+	`interactive\.difffilter|trailer\..*\.(command|cmd)|uploadpack\.packobjectshook|init\.templatedir|hook\..*\.command)$`)
+
+var errNoRepo = errors.New("not a git repository")
+
+// RepoHostExec is the files inside repo, as slash-separated relative paths, that the host's git runs
+// or reads settings from although nothing in their names says so: what the hooks link to, the
+// configuration files its configuration includes, and the scripts its settings name. The VM must not
+// change them unreviewed any more than .git/hooks and .git/config. Like RepoHooksPath it asks the
+// host's git, and git failing is an error. What a hook's own text runs is not followed.
+func RepoHostExec(repo string) ([]string, error) {
+	git := func(args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, err := cmd.Output()
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && strings.Contains(string(ee.Stderr), "not a git repository") {
+			return "", errNoRepo
+		}
+		if err != nil {
+			return "", fmt.Errorf("git %s: %w", args[0], err)
+		}
+		return string(out), nil
+	}
+	top, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]bool{}
+	add := func(p string) {
+		// each step of a chain of links: a change at any of them changes what is read
+		for range 40 {
+			at := filepath.Join(realPrefix(filepath.Dir(p)), filepath.Base(p)) // the link itself
+			if rel, err := filepath.Rel(top, at); err == nil && filepath.IsLocal(rel) && rel != "." {
+				found[filepath.ToSlash(rel)] = true
+			}
+			t, err := os.Readlink(p)
+			if err != nil {
+				break
+			}
+			if !filepath.IsAbs(t) {
+				t = filepath.Join(realPrefix(filepath.Dir(p)), t)
+			}
+			p = t
+		}
+	}
+	hooks, err := git("rev-parse", "--git-path", "hooks") // core.hooksPath, or the git directory's own
+	if err != nil && err != errNoRepo {
+		return nil, err
+	} else if err == nil { // (else not a git repository: only the operator's own settings count)
+		dir := strings.TrimRight(hooks, "\r\n")
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(repo, dir)
+		}
+		add(dir)
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			if e.Type()&fs.ModeSymlink != 0 {
+				add(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	list, err := git("config", "--list", "--show-origin", "-z")
+	if err != nil {
+		return nil, err
+	}
+	home, _ := os.UserHomeDir()
+	fields := strings.Split(list, "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		origin, isFile := strings.CutPrefix(fields[i], "file:")
+		if isFile {
+			if !filepath.IsAbs(origin) {
+				origin = filepath.Join(repo, origin)
+			}
+			add(origin)
+		}
+		key, val, _ := strings.Cut(fields[i+1], "\n")
+		if !execKey.MatchString(strings.ToLower(key)) {
+			continue
+		}
+		base, words := repo, append(strings.FieldsFunc(val, func(r rune) bool { return strings.ContainsRune(" \t\n;|&()\"'", r) }), val)
+		include := strings.HasPrefix(strings.ToLower(key), "include")
+		if include {
+			base, words = filepath.Dir(origin), []string{val} // it need not exist yet
+		}
+		for _, w := range words {
+			w = strings.TrimPrefix(w, "!")
+			if r, ok := strings.CutPrefix(w, "~/"); ok {
+				w = filepath.Join(home, r)
+			}
+			if w == "" || w[0] == '-' {
+				continue
+			}
+			named := strings.Contains(w, "/") && !strings.ContainsAny(w, " \t\n") // a script that is not there yet
+			if !filepath.IsAbs(w) {
+				w = filepath.Join(base, w)
+			}
+			if st, err := os.Lstat(w); include || err == nil && !st.IsDir() || err != nil && named {
+				add(w)
+			}
+		}
+	}
+	var out []string
+	for rel := range found {
+		if first, _, _ := strings.Cut(rel, "/"); !strings.EqualFold(first, ".git") { // held already
+			out = append(out, rel)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }

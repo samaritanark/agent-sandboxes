@@ -243,10 +243,10 @@ func (a *app) runPump(ctx context.Context, ep driver.SSHEndpoint, id string, job
 				key, err := a.brokerKey()
 				if err == nil {
 					var sealed []byte
-					sealed, err = brokerseal.SealBound(key, kubeRef(j.index), v, brokerseal.Binding{Hosts: []string{kubeName(j.index)}, Inject: j.inject})
+					sealed, err = brokerseal.SealBound(key, kubeRef(id, j.index), v, brokerseal.Binding{Hosts: []string{kubeName(j.index)}, Inject: j.inject})
 					brokerseal.Wipe(key)
 					if err == nil {
-						err = a.sandboxd(ep, bytes.NewReader(sealed), "broker-put", kubeRef(j.index))
+						err = a.sandboxd(ep, bytes.NewReader(sealed), "broker-put", kubeRef(id, j.index))
 					}
 					if err == nil {
 						err = a.sandboxd(ep, strings.NewReader(""), "rebind", id)

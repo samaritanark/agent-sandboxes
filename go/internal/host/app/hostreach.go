@@ -124,7 +124,7 @@ func (a *app) lookupHost(h string) ([]netip.Addr, error) {
 }
 
 // newSessionID is a session ID the host chooses for a launch (cli: SessionIDEnv), when it needs to
-// know it: to declare endpoints under it, or to renew its credentials.
+// know it: to declare endpoints under it, or to store its infra credentials under it.
 func (a *app) newSessionID() string {
 	b := make([]byte, 2)
 	rand.Read(b)
