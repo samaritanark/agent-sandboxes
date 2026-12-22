@@ -189,6 +189,11 @@ func TestAttestedContent(t *testing.T) {
 func TestSignShowsWhatItGrants(t *testing.T) {
 	r, v := newVetRepo(t)
 	defer deviation.Force(deviation.AttestedContent)()
+	bin := t.TempDir() // Prepare only looks for the tools: Scan below stands in for them
+	for _, n := range []string{"betterleaks", "jq"} {
+		os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\n"), 0o755)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	r.git("tag", "-d", "agent-vetted/"+v)
 	a := Attester{Ctx: r.c, Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Warn: func(string) {}, Scan: func(string, string) []string { return nil }}
 	const tagger = "Op <op@example.com> 1800000000 +0000"

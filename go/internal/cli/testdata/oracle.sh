@@ -79,7 +79,8 @@ tr '\t' '\037' < "$here/cases.tsv" | while IFS="$us" read -r id ver eargs etree 
   runner=("$T/$ver/bin/sandbox")
   case "${args[0]:-}" in run|allow|resume) runner=(bash "$here/cmd-stub.sh" "$T/$ver") ;; esac
   cd "$H"
-  printf '%s' "$input" | env -i PATH="$src/go/internal/vetting/testdata/config/shim:$path" FAKE_NOW=1800000000 \
+  # SANDBOX_V2: the full tree is stamped v3, where bin/sandbox would hand over to v3's program
+  printf '%s' "$input" | env -i SANDBOX_V2=1 PATH="$src/go/internal/vetting/testdata/config/shim:$path" FAKE_NOW=1800000000 \
     GIT_CONFIG_NOSYSTEM=1 GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x GIT_COMMITTER_DATE="@1700000200 +0000" \
     HOME="$H" LC_ALL=C SANDBOX_LOGS_DIR="$H/logs" "${extra[@]}" \
     "${runner[@]}" "${args[@]}" > "$out" 2> "$err"
