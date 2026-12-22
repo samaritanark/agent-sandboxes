@@ -1321,7 +1321,7 @@ m("internal/host/app/syncone.go", 'const CopyMode = "0750"', 'const CopyMode = "
 m("internal/host/app/syncone.go", '` -m ` + CopyMode + ` "$0"; `', '` -m 0700 "$0"; ` +', "TestLiveSync", pkg="host/app")
 # ---- the fingerprint cache kept across runs (internal/syncproto/fpcache.go)
 m("internal/syncproto/fpcache.go", '\tc.use(p)\n\treturn e.fp, true', '\treturn e.fp, true', "TestFPCache")
-m("internal/syncproto/fpcache.go", 'if !identKnown || len(c.used) == 0 || !c.dirty', 'if !identKnown || !c.dirty', "TestFPCache")
+m("internal/syncproto/fpcache.go", 'if len(c.used) == 0 || !c.dirty', 'if !c.dirty', "TestFPCache")
 m("internal/syncproto/fpcache.go", ' || cf.V != cacheFileVersion || ', ' || ', "TestFPCache")
 m("internal/host/app/syncone.go", '` -m ` + CopyMode + ` "$0"; }; ` +', '` -m 0700 "$0"; }; ` +', "TestLiveSync", pkg="host/app")
 m("internal/vetting/verify.go", '\tn, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))', '\tn := 0', "TestVettingGitKeepsCallerConfig")

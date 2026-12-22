@@ -9,7 +9,31 @@ in v2's formats. A few things have to be redone, because v3 handles credentials
 differently. This page covers what `sandbox install` does with a v2 install,
 what you redo, and how to remove v2 when you're done with it.
 
-## First: make `sandbox` the v3 command
+## With `sandbox upgrade`
+
+On macOS and Linux, v2's own upgrade takes you to v3 once it is released:
+
+```bash
+sandbox upgrade        # v2: moves your checkout to the latest release, now v3
+sandbox                # offers to download v3's program, and runs it from then on
+sandbox install        # creates v3's VM; your v2 one stays
+```
+
+v3 is a program of its own rather than a script in the checkout. The first `sandbox` after the
+upgrade says what it will download and asks; it checks the download against the release's
+checksum, and its signature too if you have `cosign`, and puts it in `~/.sandbox/bin/`. From then
+on the checkout's `bin/sandbox` runs that program. To move to a later v3 release, see [Updating
+the sandbox](updating-the-cli.md).
+
+Stop your v2 sessions before you upgrade. If one is still running, `SANDBOX_V2=1 sandbox ...`
+runs v2 from the same checkout (for example `SANDBOX_V2=1 sandbox stop <SESSION_ID>`), and
+`git checkout v2.21.31` (the release you came from) followed by `scripts/stamp-version.sh` goes
+back to it. On Windows, v3 runs on Windows itself and not in WSL, so there the upgrade only tells
+you what to download.
+
+The next section is for trying v3 from its source before that.
+
+## Or: make `sandbox` the v3 command yourself
 
 v2's setup put your checkout's `bin/` directory on your PATH (for example a line
 like `export PATH="$HOME/code/agent-sandboxes/bin:$PATH"` in `~/.zshenv` or
@@ -137,7 +161,7 @@ Both can be installed at once. They share `~/.sandbox`, use different VMs (v2's
 Lima VM is `sandbox-vm`; v3's is a vfkit or qemu VM, or the Lima VM
 `sandbox-v3` with `--driver lima`), and each needs its own memory. Run them
 one at a time on a machine without memory to spare. For the command names, see
-[First: make `sandbox` the v3 command](#first-make-sandbox-the-v3-command).
+[Or: make `sandbox` the v3 command](#or-make-sandbox-the-v3-command-yourself).
 
 > **Do not run `sandbox uninstall --purge` while you still use v2.** It removes
 > `~/.sandbox` state that v2 shares: secrets, agent homes, logs, profiles, and

@@ -56,6 +56,7 @@ tasks:
       - bash tests/test-vm-sizing.sh
       - bash tests/test-upgrade.sh
       - bash tests/test-version-stamp.sh
+      - bash tests/test-v3-handover.sh
 
   release:
     desc: Build the release tarball. Pass VERSION=vX.Y.Z (defaults to "dev").

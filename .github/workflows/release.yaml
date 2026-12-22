@@ -21,6 +21,11 @@
 #   - The host binary for each platform, with a Sigstore bundle each, attached to the GitHub
 #     release.
 #   - A tag signed with gitsign (keyless), then the GitHub release on it.
+#
+# A manual run from any branch but master is a rehearsal: the same build, push, and signing, with a
+# version no release has, into a package of its own (agent-sandboxes-image-rehearsal), its
+# signatures checked, and no tag pushed and no GitHub release made. The host binary refuses what it
+# signs, because it trusts this workflow on master only.
 
 on:  # yamllint disable-line rule:truthy
   push:
@@ -37,7 +42,8 @@ permissions:
   contents: read
 
 env:
-  REPOSITORY: ghcr.io/samaritanark/agent-sandboxes-image
+  RELEASE: ${{ github.ref == 'refs/heads/master' }}
+  REPOSITORY: ghcr.io/samaritanark/agent-sandboxes-image${{ github.ref != 'refs/heads/master' && '-rehearsal' || '' }}
   ARTIFACT_TYPE: application/vnd.samaritanark.sandbox.appliance.v1
   DISK_LAYER: application/vnd.samaritanark.sandbox.appliance.disk.raw.v1+gzip
   BUNDLE_TYPE: application/vnd.dev.sigstore.bundle.v0.3+json
@@ -52,8 +58,7 @@ jobs:
   version:
     name: Version
     # Gitea mirrors GitHub and would read this file too; releases only ever happen on github.com.
-    # A manual run from another branch must not take a version number or publish anything.
-    if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/master'
+    if: github.server_url == 'https://github.com'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -73,8 +78,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
+          RUN: ${{ github.run_number }}.${{ github.run_attempt }}
         run: |
           set -euo pipefail
+          if [[ "${RELEASE}" != true ]]; then
+            echo "A rehearsal: nothing is tagged or released"
+            echo "version=3.0.0-rehearsal.${RUN}" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           pr_title=$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq '.[0].title // ""' 2>/dev/null || echo "")
           echo "PR title: ${pr_title}"
           latest=$(git tag -l 'v*' --sort=-v:refname | head -1)
@@ -259,6 +270,20 @@ jobs:
           done
           sha256sum sandbox-"${VERSION}"-* > "sandbox-${VERSION}-checksums.txt"
 
+      - name: Check the signatures as a user would
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yaml@${{ github.ref }}
+        run: |
+          set -euo pipefail
+          cd dist
+          oras manifest fetch "${REPOSITORY}:${VERSION}" > /dev/null
+          for f in manifest-amd64.json manifest-arm64.json sandbox-"${VERSION}"-*; do
+            case "${f}" in *.sigstore.json | *-checksums.txt) continue ;; esac
+            bundle="${f%.json}.sigstore.json"
+            cosign verify-blob --bundle "${bundle}" --certificate-identity "${IDENTITY}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "${f}"
+          done
+
       - name: Tag with gitsign and publish the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -268,6 +293,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # gitsign signs with this job's GitHub identity (Actions' OIDC token), as cosign does
           git -c gpg.format=x509 -c gpg.x509.program=gitsign tag -s "v${VERSION}" "${GITHUB_SHA}" -m "v${VERSION}"
+          if [[ "${RELEASE}" != true ]]; then
+            echo "A rehearsal: the tag is signed but not pushed, and no release is made"
+            exit 0
+          fi
           git push origin "v${VERSION}"
           assets=()
           for a in dist/sandbox-"${VERSION}"-*; do assets+=("${a}"); done

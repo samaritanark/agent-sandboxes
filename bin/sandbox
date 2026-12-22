@@ -34,6 +34,14 @@ if [[ -f "${SANDBOX_ROOT}/.version" ]]; then
   done < "${SANDBOX_ROOT}/.version"
   unset _vkey _vval
 fi
+# A checkout that 'sandbox upgrade' moved to a v3 release: v3 is a program of its own, and this
+# script is still v2. Hand over to it. SANDBOX_V2=1 runs v2 anyway (to stop its last sessions).
+case "${SANDBOX_VERSION}" in
+  v[3-9].*)
+    if [[ "${SANDBOX_V2:-}" != 1 ]]; then
+      exec "${BASH}" "${SANDBOX_ROOT}/scripts/v3-handover.sh" "${SANDBOX_VERSION}" "$@"
+    fi ;;
+esac
 SANDBOX_LOGS_DIR="${SANDBOX_LOGS_DIR:-${HOME}/.sandbox/logs}"
 SANDBOX_NAMESPACE="sandbox"
 SANDBOX_RUNTIME_CLASS="gvisor"

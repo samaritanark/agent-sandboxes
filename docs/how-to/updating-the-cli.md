@@ -31,7 +31,7 @@ cosign verify-blob sandbox-X.Y.Z-darwin-arm64 \
 
 Download the new binary for your platform from the
 [releases](https://github.com/samaritanark/agent-sandboxes/releases), check it as above, and
-replace the old one. A binary you built yourself reports itself as a development build.
+replace the old one (after an upgrade from v2 it is `~/.sandbox/bin/sandbox-<os>-<arch>`). A binary you built yourself reports itself as a development build.
 
 The binary and the image check each other's control API version at every command. If they no
 longer match, the command stops and says which side is older.

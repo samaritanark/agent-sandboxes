@@ -40,7 +40,7 @@ branch. If v2's setup put the checkout's `bin/` on your PATH, make sure the
 binary you just built is the one `sandbox` runs: build it into a directory that
 comes first on your PATH, run `hash -r`, and check with
 `file "$(command -v sandbox)"` (an executable, not a shell script). Coming from
-v2, see [Upgrading from v2](upgrading-from-v2.md#first-make-sandbox-the-v3-command)
+v2, see [Upgrading from v2](upgrading-from-v2.md#or-make-sandbox-the-v3-command-yourself)
 first; to keep both, name this one `sandbox3`.
 
 ## 3. Build the appliance image

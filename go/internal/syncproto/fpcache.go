@@ -137,7 +137,11 @@ func (c *FPCache) LoadFile(file string) {
 func (c *FPCache) SaveFile(file string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !identKnown || len(c.used) == 0 || !c.dirty && len(c.used) == len(c.m) {
+	if !identKnown {
+		c.dirty = false // such a cache is never saved (LoadFile), so nothing is waiting to be
+		return nil
+	}
+	if len(c.used) == 0 || !c.dirty && len(c.used) == len(c.m) {
 		return nil // nothing scanned this run, or nothing to change
 	}
 	cf := cacheFile{V: cacheFileVersion, E: make(map[string]cacheJSON, len(c.used))}
