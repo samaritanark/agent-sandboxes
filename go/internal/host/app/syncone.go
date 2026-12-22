@@ -115,6 +115,14 @@ var (
 	syncSlots     = make(chan struct{}, 6)
 )
 
+// ownPolicyFiles gives the sync user the copy's policy files, readable and writable, before a pass
+// that restores them (Engine.RestorePolicy): root's CLI may have made them (`sandbox mask add`),
+// and an agent can take their permissions away, which hides them from the agent's scan but not from
+// the gates, which run as root. chown -hR follows no link; chmod could, so the sync user runs it,
+// and it can reach only what that user (the agent's own uid) owns.
+var ownPolicyFiles = `for p in ` + strings.Join(syncgate.PolicyFiles, " ") + `; do if [ -e "$0/$p" ] || [ -L "$0/$p" ]; then ` +
+	`chown -hR ` + SyncUser + `:` + SyncUser + ` "$0/$p"; runuser -u ` + SyncUser + ` -- chmod -R u+rwX "$0/$p" 2>/dev/null || :; fi; done; `
+
 // errConnEnded is a sync connection that ended while its session still ran.
 var errConnEnded = errors.New("the sync's connection to the VM ended")
 
@@ -137,8 +145,12 @@ func (a *app) syncConn(ep driver.SSHEndpoint, repo, id, ws string, live context.
 	}
 	// root creates the copy's directory; the agent itself runs unprivileged. The sync group may
 	// read the copy (CopyMode), as the in-VM gates' git does as sandbox-git
-	script := `set -e; install -d -o ` + SyncUser + ` -g ` + SyncUser + ` -m ` + CopyMode + ` "$0"; ` +
-		`install -d -o ` + SyncUser + ` -g ` + SyncUser + ` -m 0700 ` + SyncCacheDir + `; exec runuser -u ` + SyncUser + ` -- sandbox __sync-agent "$0"`
+	atLaunch := live == nil
+	script := `set -e; install -d -o ` + SyncUser + ` -g ` + SyncUser + ` -m ` + CopyMode + ` "$0"; `
+	if atLaunch {
+		script += ownPolicyFiles
+	}
+	script += `install -d -o ` + SyncUser + ` -g ` + SyncUser + ` -m 0700 ` + SyncCacheDir + `; exec runuser -u ` + SyncUser + ` -- sandbox __sync-agent "$0"`
 	toAgentR, toAgentW := io.Pipe()
 	fromAgentR, fromAgentW := io.Pipe()
 	var agentErr strings.Builder
@@ -166,6 +178,8 @@ func (a *app) syncConn(ep driver.SSHEndpoint, repo, id, ws string, live context.
 		Store:       &syncgate.Store{Dir: filepath.Join(a.env.StateDir, "quarantine")},
 		VM:          &syncengine.StreamVM{W: toAgentW, R: fromAgentR},
 		Copy:        epoch,
+
+		RestorePolicy: atLaunch,
 	}
 	finish := func(err error) error {
 		toAgentW.Close()
@@ -237,6 +251,7 @@ func (a *app) syncOnce(args []string) int {
 	}
 	fmt.Fprintf(a.env.Stdout, "Synced %s (VM copy %s): %d to the VM, %d to the host, %d withheld, %d conflicts.\n",
 		repo, ws, len(rep.ToVM), len(rep.ToHost), len(rep.Quarantined), len(rep.Conflicts))
+	a.sayRestored("  ", rep)
 	for _, l := range rep.Ledger {
 		fmt.Fprintf(a.env.Stdout, "  %s\n", l)
 	}

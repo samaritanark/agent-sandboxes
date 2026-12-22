@@ -30,9 +30,13 @@ In v3 the gate runs in the sandbox VM, against its copy of each repository (sync
 checkout just before the scan), with the betterleaks the appliance ships (1.8.1). The rules,
 messages, and files below are v2's. One thing differs in this build, and one works differently:
 
-- `sandbox exceptions add` writes `.betterleaksignore` in the VM's copy; the change comes back to
-  your checkout with the next sync (`sandbox sync once --repo <path>` brings it now). Commit it
-  there.
+- `sandbox exceptions add` (like `exceptions migrate` and `sandbox mask add`) shows you the change
+  it makes and asks before saving it to your checkout. Without a terminal it is held instead:
+  `sandbox sync review --apply <id>` saves it. It takes effect once it is in your checkout; commit
+  it there.
+- An agent cannot approve its own exceptions. If a session changes `.betterleaksignore`,
+  `.gitleaksignore`, or anything in `.sandbox/`, the change is held for `sandbox sync review`, and
+  the next launch checks the repository with your versions of those files.
 - `sandbox vet` (step 4) signs on your machine and lists the exceptions the signature vouches for
   before it signs, as in v2 (see [Vetting](vetting.md#attest-a-repo)).
 

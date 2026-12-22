@@ -78,6 +78,13 @@ type Engine struct {
 	// host has goes to the VM. "" (tests) keeps whatever state there is.
 	Copy string
 
+	// RestorePolicy puts the host's version of the repository's policy files (syncgate.PolicyFiles)
+	// back in the VM after a change to them was held for review. The launch's gates read the VM's
+	// copy, so without it an exception or setting a session's agent wrote there, though it never
+	// reached the host, would loosen the next launch. The pass fails when it cannot. A live pass
+	// leaves it off: the gates have run, and the agent would find its edits undone as it works.
+	RestorePolicy bool
+
 	// CacheFile keeps the host fingerprint cache across runs ("" keeps it for this Engine only), so
 	// a launch's sync reads only the files that changed since the last one.
 	CacheFile string
@@ -126,6 +133,7 @@ type Report struct {
 	ToVM, ToHost, Quarantined, Conflicts []string
 	Refused                              []string // VM-reported paths that were not valid
 	Ledger                               []string // VM-origin ref and HEAD updates applied (audit)
+	Restored                             []string // policy files put back as the host has them (RestorePolicy)
 	Notes                                []string
 	// Unsynced is the host changes the VM's sync agent refused this pass (vmRefusal), each tried
 	// again next pass; unlike Notes, every pass reports them.
@@ -491,7 +499,59 @@ func (e *Engine) sync() (rep Report, err error) {
 			}
 		}
 	}
+	if e.RestorePolicy {
+		if err := e.restorePolicy(root, state, host, vm, rules, &rep); err != nil {
+			e.save(state) // what was held stays noted, so the next try does not hold it again
+			return rep, err
+		}
+	}
 	return rep, e.save(state)
+}
+
+// restorePolicy makes the VM's policy files the host's (Engine.RestorePolicy). What it replaces
+// was held in this pass or an earlier one; a version that was not (it changed while being read)
+// fails the pass, as anything else that leaves the VM's version in place does.
+func (e *Engine) restorePolicy(root *os.Root, state State, host, vm map[string]string, rules syncgate.Repo, rep *Report) error {
+	var differ []string
+	for _, m := range []map[string]string{host, vm} {
+		for p := range m {
+			if syncgate.IsPolicy(p, e.Host) && host[p] != vm[p] {
+				differ = append(differ, p)
+			}
+		}
+	}
+	sort.Strings(differ)
+	sent := map[string]bool{} // by this pass, after the scan vm is from
+	for _, p := range rep.ToVM {
+		sent[p] = true
+	}
+	for i, p := range differ {
+		if sent[p] || i > 0 && differ[i-1] == p { // (or in both maps)
+			continue
+		}
+		h, v := host[p], vm[p]
+		if syncgate.IsMasked(p, e.Host, rules) {
+			if h = ""; v == "" || v == state.Placed[p] {
+				continue // rule 1: the host's own version never crosses
+			}
+		}
+		if v != state.Base[p] && !withheld(state, p, v) {
+			return fmt.Errorf("%s changed in the VM while it was being synced", p)
+		}
+		fp, err := e.toVM(root, p, h, v)
+		if err != nil {
+			return fmt.Errorf("could not put the host's %s back in the VM's copy, which the launch's checks read: %w", p, err)
+		}
+		if fp != h {
+			return fmt.Errorf("could not put the host's %s back in the VM's copy: it changed meanwhile", p)
+		}
+		if withheld(state, p, v) {
+			rep.Restored = append(rep.Restored, p)
+		}
+		setBase(state, p, h)
+		delete(state.Withheld, p)
+	}
+	return nil
 }
 
 // toVM sends the host's version of p (fingerprint h) to the VM, on condition that the VM still has

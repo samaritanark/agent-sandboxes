@@ -25,6 +25,7 @@ import (
 
 	"github.com/samaritanark/agent-sandboxes/go/internal/brokerseal"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/driver"
+	"github.com/samaritanark/agent-sandboxes/go/internal/host/syncengine"
 	"github.com/samaritanark/agent-sandboxes/go/internal/host/syncgate"
 	"github.com/samaritanark/agent-sandboxes/go/internal/opstate"
 	"github.com/samaritanark/agent-sandboxes/go/internal/secrets"
@@ -658,6 +659,7 @@ func readLimited(p string) ([]byte, error) {
 func (a *app) syncAndMirror(ep driver.SSHEndpoint, repos []string) (synced []string) {
 	type result struct {
 		withheld int
+		rep      syncengine.Report
 		err      error
 	}
 	res := make([]result, len(repos))
@@ -674,6 +676,7 @@ func (a *app) syncAndMirror(ep driver.SSHEndpoint, repos []string) (synced []str
 				res[i].err = err
 				return
 			}
+			res[i].rep = rep
 			res[i].withheld = len(rep.Quarantined) + len(rep.Conflicts)
 			if a.mirrorHome() != "" {
 				syncSlots <- struct{}{}
@@ -693,6 +696,7 @@ func (a *app) syncAndMirror(ep driver.SSHEndpoint, repos []string) (synced []str
 		if n := res[i].withheld; n > 0 {
 			fmt.Fprintf(a.env.Stdout, "    %s: %d change(s) withheld or in conflict; see: sandbox sync review\n", r, n)
 		}
+		a.sayRestored("    "+r+": ", res[i].rep)
 		synced = append(synced, r)
 	}
 	return synced

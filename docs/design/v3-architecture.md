@@ -337,7 +337,10 @@ decision, 2026-11-25): the sync gate reads the host checkout's own
 trusted, using the same small dependency-free list reader as the policy layer
 (`internal/yamllist`). The repository's policy files (`.sandbox/`,
 `.betterleaksignore`, `.gitleaksignore`) never flow VM → host without review,
-so the list the host reads is one the operator controls.
+so the list the host reads is one the operator controls. The sync before a
+launch also puts the host's versions of them back in the VM's copy, which the
+in-VM gates read, and MUST fail the launch when it cannot: otherwise an agent's
+held edit would still loosen the next launch.
 
 #### 5.1.2 Platforms and build
 

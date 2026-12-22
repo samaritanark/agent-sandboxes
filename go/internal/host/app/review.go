@@ -74,7 +74,7 @@ func (a *app) reviewList(store *syncgate.Store) int {
 		switch c.Op {
 		case syncgate.OpWrite:
 			cur, _ := os.ReadFile(filepath.Join(h.Repo, filepath.FromSlash(h.Path)))
-			for _, l := range strings.SplitAfter(strings.TrimSuffix(syncgate.LineDiff(cur, c.Data), "\n"), "\n") {
+			for _, l := range strings.SplitAfter(strings.TrimSuffix(visible(syncgate.LineDiff(cur, c.Data)), "\n"), "\n") {
 				fmt.Fprintf(a.env.Stdout, "    %s", l)
 			}
 			fmt.Fprintln(a.env.Stdout)

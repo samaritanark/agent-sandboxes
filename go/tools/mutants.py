@@ -1318,7 +1318,7 @@ m(RB, '\t\tcase !ok || (!b.Readable && len(b.Hosts) == 0):', '\t\tcase !ok:', "T
 
 # ---- found by the appliance run of the ninth round (copy mode, vetting's command-scope config)
 m("internal/host/app/syncone.go", 'const CopyMode = "0750"', 'const CopyMode = "0700"', "TestLiveSync", pkg="host/app")
-m("internal/host/app/syncone.go", '` -m ` + CopyMode + ` "$0"; ` +', '` -m 0700 "$0"; ` +', "TestLiveSync", pkg="host/app")
+m("internal/host/app/syncone.go", '` -m ` + CopyMode + ` "$0"; `', '` -m 0700 "$0"; ` +', "TestLiveSync", pkg="host/app")
 # ---- the fingerprint cache kept across runs (internal/syncproto/fpcache.go)
 m("internal/syncproto/fpcache.go", '\tc.use(p)\n\treturn e.fp, true', '\treturn e.fp, true', "TestFPCache")
 m("internal/syncproto/fpcache.go", 'if !identKnown || len(c.used) == 0 || !c.dirty', 'if !identKnown || !c.dirty', "TestFPCache")
@@ -2205,3 +2205,25 @@ m("internal/gate/fetch.go", '\tif err := CheckScanner(); err != nil {', '\tif er
 m("internal/gate/fetch.go", '\t\tif why := v2OnlyConfig(tmp); why != "" {', '\t\tif why := v2OnlyConfig(tmp); false {', "TestFetchRefusesV2Config", pkg="gate")
 m("internal/vetting/attest.go", '\t\tif f[0] == "error" && deviation.Fixed(', '\t\tif false && deviation.Fixed(', "TestFixVetScanFailureRefused", pkg="vetting")
 m("internal/vetting/sign.go", '\t\tif len(f) >= 2 && f[0] == "error" {', '\t\tif false {', "TestFixVetScanFailureRefused", pkg="vetting")
+
+# the launch's pass restores the policy files, and the operator's own edits to them (S8, 2026-12-22)
+EN = "internal/host/syncengine/engine.go"
+R_RP = "TestRestorePolicy"
+m(EN, '\tif e.RestorePolicy {', '\tif false {', R_RP)
+m(EN, '\t\t\te.save(state) // what was held stays noted', '\t\t\t// what was held stays noted', R_RP)
+m(EN, '\t\tsent[p] = true\n', '', R_RP)
+m(EN, '\t\t\tif h = ""; v == "" || v == state.Placed[p] {', '\t\t\tif v == "" || v == state.Placed[p] {', R_RP)
+m(EN, 'if syncgate.IsPolicy(p, e.Host) && host[p] != vm[p] {', 'if host[p] != vm[p] {', R_RP)
+m(EN, '\t\tif err != nil {\n\t\t\treturn fmt.Errorf("could not put the host\'s %s back', '\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n\t\tif err != nil {\n\t\t\treturn fmt.Errorf("could not put the host\'s %s back', R_RP)
+m("internal/host/syncgate/classify.go", 'PolicyFiles = []string{".sandbox", ".betterleaksignore", ".gitleaksignore"}', 'PolicyFiles = []string{".sandbox", ".betterleaksignore"}', R_RP, pkg="host/syncengine")
+PE = "internal/host/app/policyedit.go"
+m("internal/host/app/syncone.go", '\t\tRestorePolicy: atLaunch,', '\t\tRestorePolicy: true,', "TestLaunchRestoresPolicy")
+m("internal/host/app/syncone.go", '\t\tRestorePolicy: atLaunch,', '\t\tRestorePolicy: false && atLaunch,', "TestLaunchRestoresPolicy")
+m("internal/host/app/syncone.go", '\tif atLaunch {\n\t\tscript += ownPolicyFiles\n\t}\n', '', "TestLaunchRestoresPolicy")
+m("internal/host/app/syncone.go", ' -- chmod -R u+rwX "$0/$p"', ' -- true "$0/$p"', "TestOwnPolicyFiles")
+m(PE, '\ta.syncAndMirror(ep, []string{repo})\n', '', "TestPolicyEdit")
+m(PE, '!before[h.ID] && ', '', "TestPolicyEdit")
+m(PE, '\tif a.env.StdinTTY {', '\tif true {', "TestPolicyEdit")
+m(PE, '\tif applied {', '\tif false {', "TestPolicyEdit")
+m(PE, 'case "mask add", "exceptions add", "exceptions migrate":', 'case "mask add", "exceptions add":', "TestPolicyEditArgs")
+m(PE, 'visible(syncgate.LineDiff(cur, c.Data))', 'syncgate.LineDiff(cur, c.Data)', "TestPolicyEdit")

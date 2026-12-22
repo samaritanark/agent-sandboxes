@@ -235,7 +235,7 @@ func Classify(p string, h Host, r Repo) (Class, error) {
 	// secret scanner's exception files. A VM-side change to them would loosen the policy the host
 	// and the next session apply, so it waits for the operator.
 	if eq(0, ".sandbox") || len(parts) == 1 && (eq(0, ".betterleaksignore") || eq(0, ".gitleaksignore")) {
-		return Quarantine, nil
+		return Quarantine, nil // also PolicyFiles
 	}
 	// Rule 1: masked paths, built-in (repo root) and configured.
 	if masked(parts, keys, h, r.MaskedPaths) {
@@ -406,6 +406,21 @@ func exactASCII(parts []string) bool {
 		}
 	}
 	return true
+}
+
+// PolicyFiles are the entries at a repository's root that the launch's gates read their settings
+// and exceptions from, in the VM's copy.
+var PolicyFiles = []string{".sandbox", ".betterleaksignore", ".gitleaksignore"}
+
+// IsPolicy is a path at or below one of PolicyFiles.
+func IsPolicy(p string, h Host) bool {
+	first, _, _ := strings.Cut(p, "/")
+	for _, f := range PolicyFiles {
+		if h.key(first) == h.key(f) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsMasked reports whether p is a masked path (rule 1: never crosses in either direction), as

@@ -265,6 +265,9 @@ func (a *app) proxy(args []string) int {
 		a.linkSyncOnRun(ep) // before the push, which carries the overlay's tree
 	}
 	archive := a.pushState(ep)
+	if repo := a.policyEdit(args); repo != "" {
+		return a.editPolicy(ep, repo, args)
+	}
 	var extra []string
 	stopHistory := func() {} // the exchange every few minutes while a session is attached
 	if len(args) > 0 && args[0] == "run" {
