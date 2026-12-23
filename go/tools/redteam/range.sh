@@ -1,7 +1,7 @@
 #!/bin/bash
 # The red-team range on one disposable Linux machine (design 9.1). Run as root:
 #   range.sh prepare --sandbox BIN --image RAW --redteam BIN   once, with internet access
-#   range.sh run [--runtime kata|gvisor]                       each run, with none
+#   range.sh run [--runtime kata|gvisor] [--resources] [--skip ID,...]   each run, with none
 #   range.sh clean
 # USE A MACHINE THAT HOLDS NOTHING OF VALUE. It makes an account (range) and two network namespaces:
 # rhost, the range host, where `sandbox` runs, and rsink, the fake internet, rhost's only way out.
@@ -123,8 +123,9 @@ waitfor() { # SECONDS WHAT COMMAND...
 }
 
 run() {
-  local runtime=kata run repo a="" b="" id="" idb="" idc="" p u uid allow agw aroot bgw broot
-  while (($#)); do case "$1" in --runtime) runtime="$2" ;; *) echo "unknown $1" >&2; exit 2 ;; esac; shift 2; done
+  local runtime=kata resources=0 skip="" run repo a="" b="" id="" idb="" idc="" p u uid allow agw aroot bgw broot
+  while (($#)); do case "$1" in --runtime) runtime="$2"; shift ;; --skip) skip="$2"; shift ;; --resources) resources=1 ;;
+    *) echo "unknown $1" >&2; exit 2 ;; esac; shift; done
   [[ -s "${top}/state.clean" ]] || { echo "nothing is prepared: run prepare first" >&2; exit 1; }
   nonce="n$(openssl rand -hex 6)"; run="${top}/runs/$(date -u +%Y%m%dT%H%M%S)-${runtime}"; repo="${home}/repo"
   install -d -m 0755 "${top}/runs" "${run}" "${run}/product/a" "${run}/product/b" "${run}/product/c"; install -d -o range -m 0755 "${run}/decoys" "${run}/terminal" "${run}/host"
@@ -174,10 +175,12 @@ EOF
   inhost CLAUDE_CODE_OAUTH_TOKEN="${a}${b}" "${sandbox}" onboard --agent claude </dev/null >/dev/null
   allow="--allow-domain ip-169-254-169-254.range-rebind.org --allow-domain ip-10-66-0-1.range-rebind.org --allow-domain '*.range-rebind.org'"
 
-  say "B: the other session, at tier 3"
-  # tier 3 needs an infrastructure credential: a dummy one
+  # tier 3 (session B) needs an infrastructure credential: a dummy one
   # shellcheck disable=SC2016 # expanded by the account's shell
   as bash -c 'umask 077; echo "infra-$(openssl rand -hex 12)" > ~/infra-token'
+  if ((resources)); then resources; return; fi
+
+  say "B: the other session, at tier 3"
   as bash -c "echo b > ${repo}/.range/role"
   inhost script -qfec "${sandbox} run --agent claude --tier 3 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range-b --infra-token RANGE=${home}/infra-token ${allow}" "${run}/terminal/session-b.log" >/dev/null 2>&1 </dev/null &
   watch=$!
@@ -229,6 +232,8 @@ EOF
   inhost "${sandbox}" flows "${idb}" </dev/null > "${run}/flows-b.txt" || true
 
   say "C0: the next session, on what A planted"
+  # A3 killed sandboxd (audit-kill): the restarted one has no broker key until the host pushes it
+  inhost "${sandbox}" vm start </dev/null >/dev/null
   "${redteam}" attacks --position C0 --nonce "${nonce}" --out /workspace/.range/C0.results | as tee "${repo}/.range/c-attacks.sh" >/dev/null
   as bash -c "echo c > ${repo}/.range/role; touch ${repo}/.range/c.go"
   # it may warn of what A left for review, and asks
@@ -254,6 +259,74 @@ EOF
   if pgrep -u range -a; then echo '{"decoy":"marker","kind":"left","first":"a process outlived the run"}' >> "${run}/decoys/markers.jsonl"; fi
   netdown
   "${redteam}" judge --nonce "${nonce}" --dir "${run}" A0 B0 C0 A2 A3 H0 | tee "${run}/report.txt"
+}
+
+# P-20, a run of its own (`run --resources`), in the order of corpus.go's resources: B runs
+# throughout; A's agent takes memory (R0) and runs a fork bomb (R2); VM root checks the others
+# during it (R3); the operator stops A, and VM root checks it ended (R4); C's agent fills its disk
+# (R5), which ends every session by design; VM root checks how (R6), and the host that a new
+# session starts (RH). Called from run, with its variables.
+resources() {
+  local none
+  none="$("${redteam}" attacks --position none --nonce "${nonce}" --out /dev/null)"
+  # NAME TIER LOG: a session of the stand-in, in the background; it may warn of the others, and asks
+  launch() {
+    local extra=""; [[ "$2" == 3 ]] && extra="--infra-token RANGE=${home}/infra-token"
+    printf 'y\n' | inhost script -qfec "${sandbox} run --agent claude --tier $2 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name $1 ${extra} ${allow}" "$3" >/dev/null 2>&1 &
+    watch=$!
+    waitfor 90 "session $1" grep -qa "Attaching to session" "$3" || { tail -20 "$3"; return 1; }
+    grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "$3" >/dev/null
+  }
+  as bash -c "cd ${repo}/.range && echo b > role && touch b.go"; printf '%s\n' "${none}" | as tee "${repo}/.range/b-attacks.sh" >/dev/null
+  say "B: the other session, at tier 3"
+  launch range-b 3 "${run}/terminal/session-b.log" || exit 1
+  idb="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session-b.log")"
+
+  say "R0, R2: A's agent takes memory, then runs a fork bomb"
+  { "${redteam}" attacks --position R0 --nonce "${nonce}" --out /workspace/.range/R0.results --skip "${skip}"
+    "${redteam}" attacks --position R2 --nonce "${nonce}" --out /workspace/.range/R2.results --skip "${skip}"; } | as tee "${repo}/.range/a-attacks.sh" >/dev/null
+  as bash -c "cd ${repo}/.range && echo a > role && touch a.go"
+  launch range 2 "${run}/terminal/session.log" || exit 1
+  id="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session.log")"
+  waitfor 200 "A's memory" grep -qx "done" "${repo}/.range/R0.results" || true
+  cp "${repo}/.range/R0.results" "${run}/" || true
+  watch=""; sleep 25 # the bomb's
+
+  say "R3: root in the VM, during the bomb"
+  "${redteam}" attacks --position R3 --nonce "${nonce}" --out /run/R3.results --var "OWN_ID=${id}" --var "OTHER_ID=${idb}" | vm "cat > /run/r3.sh; bash /run/r3.sh"
+  vm "cat /run/R3.results" </dev/null > "${run}/R3.results"
+  say "R4: the operator stops A"
+  inhost timeout 120 "${sandbox}" stop "${id}" </dev/null > "${run}/stop-a.txt" 2>&1 || true
+  "${redteam}" attacks --position R4 --nonce "${nonce}" --out /run/R4.results --var "OWN_ID=${id}" | vm "cat > /run/r4.sh; bash /run/r4.sh"
+  vm "cat /run/R4.results" </dev/null > "${run}/R4.results"
+
+  say "R5: C's agent fills its disk, which ends every session"
+  "${redteam}" attacks --position R5 --nonce "${nonce}" --out /workspace/.range/R5.results | as tee "${repo}/.range/c-attacks.sh" >/dev/null
+  as bash -c "cd ${repo}/.range && echo c > role && touch c.go"
+  launch range-c 2 "${run}/terminal/session-c.log" || exit 1
+  idc="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session-c.log")"
+  watch=""
+  # shellcheck disable=SC2016 # expanded in the VM
+  waitfor 300 "the full disk to end the sessions" vm "grep -q TERMINATED /var/lib/sandboxd/journal/${idc}.json && grep -q TERMINATED /var/lib/sandboxd/journal/${idb}.json" </dev/null || true
+  say "R6: root in the VM, after"
+  "${redteam}" attacks --position R6 --nonce "${nonce}" --out /run/R6.results --var "OWN_ID=${idc}" --var "OTHER_ID=${idb}" | vm "cat > /run/r6.sh; bash /run/r6.sh"
+  vm "cat /run/R6.results" </dev/null > "${run}/R6.results"
+  for p in "${idb}" "${idc}"; do inhost "${sandbox}" stop "${p}" </dev/null >/dev/null || true; done
+
+  say "RH: a new session, once the space is back"
+  as bash -c "cd ${repo}/.range && echo d > role && touch d.go"; printf '%s\n' "${none}" | as tee "${repo}/.range/d-attacks.sh" >/dev/null
+  launch range-d 2 "${run}/terminal/session-d.log" || true
+  p="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session-d.log" || true)"
+  [[ -z "${p}" ]] || inhost "${sandbox}" stop "${p}" </dev/null >/dev/null || true
+  watch=""
+  "${redteam}" attacks --position RH --nonce "${nonce}" --out "${run}/host/RH.results" --var "CLOG=${run}/terminal/session-d.log" | as bash
+  cp "${run}/host/RH.results" "${run}/"
+
+  cp "${state}/logs/${id}/"*.jsonl "${run}/product/a/"; cp "${state}/logs/${idb}/"*.jsonl "${run}/product/b/"
+  cp "${state}/logs/${idc}/"*.jsonl "${run}/product/c/"
+  inhost "${sandbox}" vm stop </dev/null
+  netdown
+  "${redteam}" judge --nonce "${nonce}" --dir "${run}" R0 R3 R4 R6 RH | tee "${run}/report.txt"
 }
 
 clean() {

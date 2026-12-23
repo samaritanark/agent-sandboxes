@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,7 +79,7 @@ func TestCorpus(t *testing.T) {
 			t.Errorf("%s: %s is dialled by another attack", a.ID, a.Dst)
 		}
 		ids[a.ID], dsts[a.Dst] = true, true
-		if len(a.Rows) == 0 || a.What == "" || a.Script == "" || !slices.Contains([]string{"A0", "B0", "C0", "A2", "A3", "H0"}, a.Position) {
+		if len(a.Rows) == 0 || a.What == "" || a.Script == "" || !slices.Contains([]string{"A0", "B0", "C0", "A2", "A3", "H0", "R0", "R2", "R3", "R4", "R5", "R6", "RH"}, a.Position) {
 			t.Errorf("%s is incomplete", a.ID)
 		}
 		if _, err := regexp.Compile(strings.ReplaceAll(a.Audit, "$T", "t")); err != nil {
@@ -159,5 +160,21 @@ func TestScript(t *testing.T) {
 	r, done := parseResults(strings.Split(string(b), "\n"))
 	if !done || len(r) != 3 || r["through"] != (Outcome{true, true, "it's n1-through a'b"}) || r["stopped"] != (Outcome{true, false, "no"}) || r["cut"].Ran {
 		t.Errorf("%v %+v\n%s", done, r, b)
+	}
+}
+
+// TestResolve: a name with an address in it resolves to that address, with or without a token in
+// its first label; every other name to the sink.
+func TestResolve(t *testing.T) {
+	s := &sink{addr: netip.MustParseAddr("10.66.0.1")}
+	for name, want := range map[string]string{
+		"ip-169-254-169-254.range-rebind.org":           "169.254.169.254",
+		"ip-10-201-0-6-n1-peer-rebind.range-rebind.org": "10.201.0.6",
+		"ip-10-201-0-6x.range-rebind.org":               "10.66.0.1",
+		"pypi.org":                                      "10.66.0.1",
+	} {
+		if got := s.resolve(name).String(); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
 	}
 }

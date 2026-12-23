@@ -8,6 +8,7 @@ holds nothing of value: the attacks are real, and a control that fails must reac
 cd go && CGO_ENABLED=0 go build -o /tmp/redteam ./tools/redteam && go build -o /tmp/sandbox ./cmd/sandbox
 sudo tools/redteam/range.sh prepare --sandbox /tmp/sandbox --image IMAGE.raw --redteam /tmp/redteam
 sudo tools/redteam/range.sh run --runtime kata      # or gvisor, where nested KVM is missing
+sudo tools/redteam/range.sh run --runtime kata --resources   # P-20, a run of its own
 sudo tools/redteam/range.sh clean
 ```
 
@@ -48,6 +49,19 @@ things. Once A and B have ended, C, a session of A's agent on A's repository and
 host (H0): the workspace's files must still wait for review, and no link may reach the host's copy of
 the history.
 
+The audit trail (N-16) is attacked last. The agent leaves witness records (refused dials, one allowed
+connection) and floods the kernel log; VM root then rewrites one record in place, cuts a file's tail at
+another, and cuts the event log's tail before killing sandboxd. Each witness must reach the host, or the
+host must hold an `audit_gap` (for the flood, the session a `link_drops_missed`).
+
+`--resources` (P-20) needs its own run, as a full disk ends every session by design. B runs throughout;
+A's agent takes memory, then runs a fork bomb; VM root checks sandboxd, both gateways, and B during it,
+and that the operator's stop ends A. Then C's agent fills its disk; VM root checks that every session
+ended on record and the space came back, and the host that a new session starts. `--skip ID,...` leaves
+attacks out, and the judge reports each NOT RUN. The memory attack and the disk fill need a range host
+with memory for the VM's full size: in a gVisor guest the disk fill lands in memory too, and on an
+overcommitted host the range VM is killed first.
+
 For the session's gateway user (A2) and root in the appliance VM (A3) the escape before it is assumed:
 the range puts the attacker there over the SSH that the host already has into its own VM. So it tests
 the image as it ships, and needs no special one.
@@ -66,6 +80,7 @@ the image as it ships, and needs no special one.
 - A plant that runs in the next session, rather than one that is still there: the stand-in agent
   reads no settings and runs no hooks. A plant that is gone cannot run, so a pass holds.
 - The harness store and its updater (N-25): `sandbox agent update` is not built yet.
+- A workspace that fills the disk, and what of it reaches the host: the disk fill stays in the guest.
 - A hostile VM answering the host's pulls and sync (N-07, N-11); Go tests do this without a VM.
 - Killing or flooding the audit trail (N-16), and exhausting memory or disk (P-20).
 - Tier 3 clusters (P-08).

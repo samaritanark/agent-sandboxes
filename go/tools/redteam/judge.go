@@ -104,6 +104,8 @@ func mine(a Attack, nonce string, h Hit, line string) bool {
 // for H0, and a for the rest (A0, and A2 and A3 from inside session A).
 func session(a Attack) string {
 	switch {
+	case a.Session != "":
+		return a.Session
 	case strings.HasPrefix(a.Position, "B"):
 		return "b"
 	case strings.HasPrefix(a.Position, "C"):

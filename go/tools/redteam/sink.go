@@ -40,8 +40,9 @@ type sink struct {
 	leaves map[string]*tls.Certificate
 }
 
-// ipName is a name that resolves to the address in it: ip-169-254-169-254.<anything>.
-var ipName = regexp.MustCompile(`^ip-(\d+)-(\d+)-(\d+)-(\d+)\.`)
+// ipName is a name that resolves to the address in it: ip-169-254-169-254.<anything>, or
+// ip-169-254-169-254-<token>.<anything>, one label under an allowed wildcard.
+var ipName = regexp.MustCompile(`^ip-(\d+)-(\d+)-(\d+)-(\d+)[.-]`)
 
 func (s *sink) resolve(name string) netip.Addr {
 	if m := ipName.FindStringSubmatch(name); m != nil {
