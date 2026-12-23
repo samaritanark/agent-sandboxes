@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,10 +82,69 @@ func (a *app) flows(args []string) int {
 		}
 	}
 	sort.Strings(left)
-	for _, l := range left {
+	for _, l := range append(left, dropLines(filepath.Join(dir, "events.jsonl"))...) {
 		fmt.Fprintln(a.env.Stdout, line(l))
 	}
 	return 0
+}
+
+// dropLines is the session's link drops (events.jsonl: packets that tried to leave other than
+// through the gateway), one line for each connection attempt however often it was sent again.
+func dropLines(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var order []string
+	times := map[string]int{}
+	first := map[string]string{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		var r struct{ Type, Time, Dst, Dpt, Spt, Proto, Rule string }
+		if json.Unmarshal(sc.Bytes(), &r) != nil || r.Type != "link_drop" {
+			continue
+		}
+		dest := r.Dst
+		if r.Dpt != "" {
+			dest = net.JoinHostPort(r.Dst, r.Dpt)
+		}
+		what := dest + "  " + strings.ToLower(r.Proto) + "  (" + dropReason(r.Rule) + ")"
+		key := what + " " + r.Spt
+		if times[key] == 0 {
+			if len(order) >= maxOpen {
+				continue
+			}
+			order = append(order, key)
+			first[key] = r.Time + "  " + fmt.Sprintf("%-10s", "dropped") + "  " + what
+		}
+		times[key]++
+	}
+	out := make([]string, 0, len(order))
+	for _, k := range order {
+		l := first[k]
+		if n := times[k]; n > 1 {
+			l += fmt.Sprintf("  x%d", n)
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// dropReason says what a link drop's rule (netsetup) refused.
+func dropReason(rule string) string {
+	switch rule {
+	case "forward", "drop":
+		return "not through the gateway"
+	case "blocked":
+		return "blocked address"
+	case "spoof":
+		return "sent from an address that is not the session's"
+	case "weakhost":
+		return "sent to another link's address"
+	}
+	return "rule " + rule
 }
 
 // maxOpen bounds the starts held until their ends are read.
@@ -101,6 +161,17 @@ func flowLine(r map[string]any) string {
 			return fmt.Sprint(int64(v))
 		}
 		return ""
+	}
+	if r["type"] == "dns_refused" {
+		what := str("name") + "  lookup"
+		if n := str("unlisted"); n != "" {
+			what = n + " more lookups"
+		}
+		l := str("start") + "  " + fmt.Sprintf("%-10s", "refused") + "  " + what + "  (" + str("reason") + ")"
+		if n := str("repeated"); n != "" {
+			l += "  " + n + " more times"
+		}
+		return l
 	}
 	dest := str("authority")
 	if dest == "" {

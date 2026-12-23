@@ -847,12 +847,16 @@ func TestAudit(t *testing.T) {
 	r.d.RecordDrop("s-aud", map[string]any{"rule": "forward", "dst": "1.1.1.1"})
 	r.d.RecordDrop("s-unknown", map[string]any{"rule": "drop"})
 	os.WriteFile(gwLog, []byte(`{"port":443,"refused":true,"sni":"evil.com","start":"T"}`+"\n"+`{"dependency":"db","port":5432,"sent":3,"start":"T"}`+"\n"), 0o600)
+	os.WriteFile(filepath.Join(filepath.Dir(gwLog), "dns.log"), []byte(`{"start":"T","name":"nope.example.org","qtype":"A","reason":"name not allowed"}`+"\n"), 0o600)
 	r.d.Stop(ctx, "s-aud", "operator stop")
+	if _, left := r.d.offsets["s-aud/dns"]; left {
+		t.Error("the ended session's offset is kept")
+	}
 	ev := strings.Join(auditTypes(t, r.d.AuditRoot, "s-aud", "events.jsonl"), ",")
 	if ev != "session_requested,dependency_up,session_running,link_drop,session_end" {
 		t.Errorf("events %s", ev)
 	}
-	if fl := strings.Join(auditTypes(t, r.d.AuditRoot, "s-aud", "flows.jsonl"), ","); fl != "flow,flow" {
+	if fl := strings.Join(auditTypes(t, r.d.AuditRoot, "s-aud", "flows.jsonl"), ","); fl != "flow,flow,dns_refused" {
 		t.Errorf("flows %s (the last line is collected at teardown)", fl)
 	}
 	raw, _ := os.ReadFile(filepath.Join(r.d.AuditRoot, "s-aud", "events.jsonl"))
@@ -1311,5 +1315,39 @@ func TestRebind(t *testing.T) {
 	r.d.Stop(ctx, id, "operator stop")
 	if err := r.d.Rebind(ctx, id); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("stopped: %v", err)
+	}
+}
+
+// TestBaselineHostsIntercepted (N-06, D-33): a host the baseline has a rule for is intercepted on
+// every link with no binding or rule of the session's own, and the shipped baseline has such hosts.
+func TestBaselineHostsIntercepted(t *testing.T) {
+	r := newRig(t)
+	ca, _, _ := pki.LoadOrCreate(t.TempDir(), *r.now)
+	raw, err := os.ReadFile("../../../../config/egress-baseline.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := l7.ParseBaseline(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.d.TLS = &TLS{CA: ca, Baseline: baseline, SystemRoots: []byte("ROOTS\n")}
+	id, err := r.d.Start(context.Background(), spec("s-base", 2048, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, l := range r.gw.policies[id].Links {
+		var names []string
+		for _, ic := range l.Intercept {
+			names = append(names, ic.Name)
+		}
+		for _, want := range []string{"registry.npmjs.org", "registry.yarnpkg.com", "crates.io", "rubygems.org", "upload.pypi.org"} {
+			if !slices.Contains(names, want) {
+				t.Errorf("link %d does not intercept %s: %v", i, want, names)
+			}
+		}
+		if slices.Contains(names, l7.AnyHost) || len(l.L7) != len(baseline) {
+			t.Errorf("link %d: %v, %d rules", i, names, len(l.L7))
+		}
 	}
 }

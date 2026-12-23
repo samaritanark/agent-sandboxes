@@ -24,7 +24,14 @@ func TestFlows(t *testing.T) {
 			`{"type":"flow_start","sni":"long.example.com","port":443,"start":"2026-11-26T22:37:03Z"}`+"\n"+
 			`{"type":"flow_start","sni":"done.example.com","port":443,"start":"2026-11-26T22:37:04Z"}`+"\n"+
 			`{"type":"flow","decision":"allowed","sni":"done.example.com","port":443,"start":"2026-11-26T22:37:04Z"}`+"\n"+
+			`{"type":"dns_refused","decision":"refused","name":"nope.example.org","qtype":"A","reason":"name not allowed","start":"2026-11-26T22:37:05Z"}`+"\n"+
+			`{"type":"dns_refused","decision":"refused","name":"nope.example.org","reason":"name not allowed","repeated":3,"start":"2026-11-26T22:38:05Z"}`+"\n"+
+			`{"type":"dns_refused","decision":"refused","reason":"too many refused names to list","unlisted":41,"start":"2026-11-26T22:38:05Z"}`+"\n"+
 			"not json\n"), 0o600)
+	drop := `{"type":"link_drop","time":"2026-11-26T22:37:06Z","dst":"1.1.1.1","dpt":"80","spt":"40000","proto":"TCP","rule":"forward"}` + "\n"
+	os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(`{"type":"session_running","time":"T"}`+"\n"+drop+drop+
+		strings.Replace(drop, "40000", "40001", 1)+
+		`{"type":"link_drop","time":"2026-11-26T22:37:07Z","dst":"fe80::1","proto":"ICMPv6","rule":"blocked"}`+"\n"), 0o600)
 	run := func(args ...string) res {
 		var out, errb bytes.Buffer
 		rc := Run(context.Background(), append([]string{"flows"}, args...), Env{Driver: &driver.Mock{State: driver.Stopped},
@@ -37,7 +44,13 @@ func TestFlows(t *testing.T) {
 		"2026-11-26T22:37:01Z  denied      evil.example.com  (not on the allowlist)\n" +
 		"2026-11-26T22:37:02Z  dependency  pg:5432\n" +
 		"2026-11-26T22:37:04Z  allowed     done.example.com\n" +
-		"2026-11-26T22:37:03Z  opened      long.example.com\n" // still open, or cut
+		"2026-11-26T22:37:05Z  refused     nope.example.org  lookup  (name not allowed)\n" +
+		"2026-11-26T22:38:05Z  refused     nope.example.org  lookup  (name not allowed)  3 more times\n" +
+		"2026-11-26T22:38:05Z  refused     41 more lookups  (too many refused names to list)\n" +
+		"2026-11-26T22:37:03Z  opened      long.example.com\n" + // still open, or cut
+		"2026-11-26T22:37:06Z  dropped     1.1.1.1:80  tcp  (not through the gateway)  x2\n" +
+		"2026-11-26T22:37:06Z  dropped     1.1.1.1:80  tcp  (not through the gateway)\n" +
+		"2026-11-26T22:37:07Z  dropped     fe80::1  icmpv6  (blocked address)\n"
 	if r.rc != 0 || r.out != want {
 		t.Errorf("%d\n%s", r.rc, r.out)
 	}

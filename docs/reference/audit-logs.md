@@ -115,6 +115,15 @@ decided it.
   deciding rule (`default:forward` when no rule matched). Query strings are not
   logged, and no header values are.
 
+- `dns_refused` records are lookups of names the session may not reach, with the
+  reason. The attempt ends there, so there is no connection to record. A name is
+  recorded when it is first asked for, then at most once a minute with how often
+  it was asked again (`repeated`). Past 200 different names in a minute, the rest
+  are only counted (`unlisted`).
+
+`sandbox flows` then lists the session's `link_drop` records from
+`events.jsonl` as `dropped`, one line for each attempt.
+
 A destination allowed with no binding and no L7 rule is passed through without
 interception, so it has `flow` records but no `request` records.
 

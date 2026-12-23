@@ -79,8 +79,20 @@ func run() error {
 			resolvers[i].SetPolicy(rp)
 		}
 	}
+	dlog, err := os.OpenFile(filepath.Join(*dir, "dns.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer dlog.Close()
+	refusals := &resolver.Refusals{W: dlog}
+	defer refusals.Flush()
+	go func() {
+		for range time.Tick(resolver.Window) {
+			refusals.Flush()
+		}
+	}()
 	for i, l := range p.Links {
-		res := &resolver.Server{}
+		res := &resolver.Server{Refusals: refusals}
 		resolvers[i] = res
 		addr := net.JoinHostPort(l.Listen.String(), "53")
 		go func() { failed <- fmt.Errorf("resolver %s: %w", addr, res.ListenAndServe(addr)) }()
@@ -140,7 +152,7 @@ func run() error {
 			AccessLog: filepath.Join(*dir, "connections.log"), UpstreamCAs: p.UpstreamCAs}
 		for _, l := range p.Links {
 			el := envoyconf.Link{Addr: l.Listen, Ports: l.Ports, Allow: l.Allow, BlockDomains: l.BlockDomains, BrokerSocket: brokerSockets[len(conf.Links)], DirectPort: l.DirectPort}
-			for _, ic := range l.Intercept {
+			for _, ic := range l.LiveIntercepts() {
 				ei := envoyconf.Intercept{Name: ic.Name, CertChain: ic.CertChain, PrivateKey: ic.PrivateKey, SDS: ic.SDS, Rules: l.L7}
 				if k := ic.Kube; k != nil {
 					ei.Kube = &envoyconf.Kube{Host: k.Host, Port: k.Port, PathPrefix: k.PathPrefix, SNI: k.SNI, CAFile: k.CAFile,

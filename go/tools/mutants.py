@@ -2382,3 +2382,20 @@ m("internal/sandboxd/daemon/daemon.go", '\t\t\t\tos.RemoveAll(filepath.Join(d.Se
 m("internal/host/netdvm/qemu.go", 'readonly=on,file=" + filepath.Join(dir, diskFile)', 'discard=unmap,file=" + filepath.Join(dir, diskFile)', "TestQemuCommand", pkg="host/netdvm")
 m("internal/host/netdvm/qemu.go", 'if p[0] != spec.Firmware {', 'if false {', "TestFreshVars", pkg="host/netdvm")
 m("internal/host/netdvm/vfkit.go", 'if err := os.Remove(filepath.Join(dir, efiVars)); err != nil', 'if err := error(nil); err != nil', "TestFreshVars", pkg="host/netdvm")
+
+# refused lookups are recorded (P-19)
+RF = "internal/gateway/resolver/refusals.go"
+RS = "internal/gateway/resolver/resolver.go"
+m(RF, 'r.seen[k] = n + 1', 'r.seen[k] = n', "TestRefusals", pkg="gateway/resolver")
+m(RF, 'if len(r.seen) >= MaxNames {', 'if false {', "TestRefusals", pkg="gateway/resolver")
+m(RF, '\t\tr.unlisted++\n', '', "TestRefusals", pkg="gateway/resolver")
+m(RF, 'r.seen, r.unlisted = nil, 0', 'r.unlisted = 0', "TestRefusals", pkg="gateway/resolver")
+m(RS, 'if rcode != dns.RcodeSuccess {', 'if false {', "TestServerRecordsRefusals", pkg="gateway/resolver")
+m("internal/sandboxd/daemon/daemon.go", '\t\t{"dns.log", id + "/dns", auditlog.Flows, auditlog.DNSRefusal},\n', '', "TestAudit", pkg="sandboxd/daemon")
+m("internal/sandboxd/daemon/daemon.go", '\tdelete(d.offsets, id+"/dns")\n', '', "TestAudit", pkg="sandboxd/daemon")
+m("internal/host/app/flows.go", 'append(left, dropLines(filepath.Join(dir, "events.jsonl"))...)', 'left', "TestFlows", pkg="host/app")
+
+# hosts the baseline names are intercepted (N-06; found by the red-team range)
+m("internal/sandboxd/daemon/tls.go", 'if !strings.Contains(r.Host, "*") {', 'if false {', "TestBaselineHostsIntercepted", pkg="sandboxd/daemon")
+m("internal/sandboxd/daemon/daemon.go", 'interceptNames(dep.Egress, dep.Bindings, baseline)', 'interceptNames(dep.Egress, dep.Bindings, nil)', "TestBaselineHostsIntercepted", pkg="sandboxd/daemon")
+m("internal/gateway/gwpolicy/gwpolicy.go", 'strings.Contains(ic.Name, "*") || egressmatch.Decide(ic.Name, l.Allow, l.BlockDomains)', 'true', "TestLiveIntercepts", pkg="gateway/gwpolicy")

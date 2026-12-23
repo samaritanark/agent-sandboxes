@@ -96,8 +96,17 @@ var guestTrustEnv = []string{
 
 // interceptNames are the names a microVM's traffic is intercepted for: every L7 rule's own host
 // and every binding's destination, normalized, each once, sorted.
-func interceptNames(e sessionspec.Egress, bs []sessionspec.Binding) []string {
+//
+// So is every host the org's baseline has a rule for by name (the public package registries),
+// whether or not the allowlist has it now: sandbox allow may add it while the session runs, and the
+// gateway intercepts a name only while it is allowed (gwpolicy.Link.LiveIntercepts).
+func interceptNames(e sessionspec.Egress, bs []sessionspec.Binding, baseline []l7.Rule) []string {
 	seen := map[string]bool{}
+	for _, r := range baseline {
+		if !strings.Contains(r.Host, "*") {
+			seen[egressmatch.Normalize(r.Host)] = true
+		}
+	}
 	for _, r := range e.L7 {
 		if r.Host != l7.AnyHost {
 			seen[egressmatch.Normalize(r.Host)] = true

@@ -325,6 +325,7 @@ func (d *Daemon) collect(id string, last bool) {
 		parse          func([]byte) (string, map[string]any, bool)
 	}{
 		{"connections.log", id, auditlog.Flows, auditlog.Flow},
+		{"dns.log", id + "/dns", auditlog.Flows, auditlog.DNSRefusal},
 		{"broker.log", id + "/broker", auditlog.Events, auditlog.BrokerEvent},
 	} {
 		f, err := d.logFile(id, src.file)
@@ -643,15 +644,19 @@ func (d *Daemon) bringUp(ctx context.Context, spec *sessionspec.Spec) error {
 		}
 		blockCIDRs = append(blockCIDRs, dep.Egress.BlockCIDRs...)
 	}
-	// interception: each link's names (its L7 rules' hosts and its bindings'), with the leaves
+	// interception: each link's names (its L7 rules' hosts, its bindings', and the baseline's), with the leaves
 	gwDir := filepath.Join(d.SessionRoot, id, "gateway")
-	names := [][]string{interceptNames(spec.Egress, spec.Bindings)}
+	var baseline []l7.Rule
+	if d.TLS != nil && d.TLS.CA != nil {
+		baseline = d.TLS.Baseline
+	}
+	names := [][]string{interceptNames(spec.Egress, spec.Bindings, baseline)}
 	rules := [][]l7.Rule{spec.Egress.L7}
 	for _, k := range spec.Kube {
 		rules[0] = append(append([]l7.Rule(nil), rules[0]...), kubeapi.DenyRules(k.Name)...)
 	}
 	for _, dep := range spec.Dependencies {
-		names = append(names, interceptNames(dep.Egress, dep.Bindings))
+		names = append(names, interceptNames(dep.Egress, dep.Bindings, baseline))
 		rules = append(rules, dep.Egress.L7)
 	}
 	files, leaves := map[string][]byte{}, map[string][]byte{}
@@ -1044,6 +1049,7 @@ func (d *Daemon) finish(ctx context.Context, id string, w *ending) error {
 	os.Remove(filepath.Join(d.SessionRoot, id)) // only if empty
 	delete(d.offsets, id)
 	delete(d.offsets, id+"/broker")
+	delete(d.offsets, id+"/dns")
 	if s.Spec != nil && len(s.Spec.Egress.HostEndpoints) > 0 {
 		if err := d.syncHostEndpoints(ctx); err != nil {
 			d.logf("session %s: could not withdraw its host endpoints: %v", id, err)

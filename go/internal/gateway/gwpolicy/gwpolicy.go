@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 
+	"github.com/samaritanark/agent-sandboxes/go/internal/egressmatch"
 	"github.com/samaritanark/agent-sandboxes/go/internal/l7"
 )
 
@@ -117,6 +119,19 @@ func (p *Policy) SameShape(q *Policy) error {
 		return errors.New("more than the allowlists changed")
 	}
 	return nil
+}
+
+// LiveIntercepts is the names the link intercepts as its allowlist is now. sandboxd also issues
+// leaves for hosts the org's baseline has rules for that are not on it: such a name is intercepted
+// from the reload that allows it, and until then the link does not reach it at all.
+func (l Link) LiveIntercepts() []Intercept {
+	var out []Intercept
+	for _, ic := range l.Intercept {
+		if strings.Contains(ic.Name, "*") || egressmatch.Decide(ic.Name, l.Allow, l.BlockDomains) {
+			out = append(out, ic)
+		}
+	}
+	return out
 }
 
 // Decode reads a policy strictly.

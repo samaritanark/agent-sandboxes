@@ -61,6 +61,8 @@ func (p *Policy) Answer(name string, qtype uint16) (rcode int, addrs []netip.Add
 // Server serves the policy, which may be replaced while it runs.
 type Server struct {
 	policy atomic.Pointer[Policy]
+	// Refusals records the lookups the server refuses (nil: none).
+	Refusals *Refusals
 }
 
 // SetPolicy replaces the policy (hot allowlist extension).
@@ -73,17 +75,26 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	m.SetReply(req)
 	m.Authoritative, m.RecursionAvailable = true, false
 	p := s.policy.Load()
+	refused := "" // why, for the record
 	switch {
 	case req.Opcode != dns.OpcodeQuery:
-		m.Rcode = dns.RcodeNotImplemented
+		m.Rcode, refused = dns.RcodeNotImplemented, "not a query"
 	case len(req.Question) != 1:
-		m.Rcode = dns.RcodeFormatError
+		m.Rcode, refused = dns.RcodeFormatError, "not a single question"
 	case p == nil || req.Question[0].Qclass != dns.ClassINET:
-		m.Rcode = dns.RcodeRefused // no policy yet: fail closed
+		m.Rcode, refused = dns.RcodeRefused, "no policy yet, or not an internet query" // fail closed
 	default:
 		q := req.Question[0]
 		rcode, addrs := p.Answer(q.Name, q.Qtype)
 		m.Rcode = rcode
+		if rcode != dns.RcodeSuccess {
+			refused = "name not allowed"
+			for _, b := range p.BlockDomains {
+				if egressmatch.Blocked(egressmatch.Normalize(q.Name), b) {
+					refused = "blocked name"
+				}
+			}
+		}
 		for _, a := range addrs {
 			hdr := dns.RR_Header{Name: q.Name, Class: dns.ClassINET, Ttl: TTL}
 			if a.Is4() {
@@ -94,6 +105,14 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 				m.Answer = append(m.Answer, &dns.AAAA{Hdr: hdr, AAAA: net.IP(a.AsSlice())})
 			}
 		}
+	}
+	if refused != "" && s.Refusals != nil {
+		name, qtype := "", dns.TypeNone
+		if len(req.Question) > 0 {
+			name, qtype = egressmatch.Normalize(req.Question[0].Name), req.Question[0].Qtype
+		}
+		src, _, _ := net.SplitHostPort(w.RemoteAddr().String())
+		s.Refusals.Add(name, qtype, src, refused)
 	}
 	w.WriteMsg(m)
 }

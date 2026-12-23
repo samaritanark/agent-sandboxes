@@ -2,6 +2,7 @@ package gwpolicy
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -31,5 +32,23 @@ func TestSameShape(t *testing.T) {
 		if base().SameShape(q) == nil || q.SameShape(base()) == nil {
 			t.Errorf("%s change accepted", name)
 		}
+	}
+}
+
+func TestLiveIntercepts(t *testing.T) {
+	l := Link{Allow: []string{"registry.npmjs.org", "*.corp.example", "blocked.example"}, BlockDomains: []string{"blocked.example"},
+		Intercept: []Intercept{{Name: "registry.npmjs.org"}, {Name: "crates.io"}, {Name: "*.corp.example"}, {Name: "a.corp.example"}, {Name: "blocked.example"}}}
+	names := func() (out []string) {
+		for _, ic := range l.LiveIntercepts() {
+			out = append(out, ic.Name)
+		}
+		return
+	}
+	if got := strings.Join(names(), " "); got != "registry.npmjs.org *.corp.example a.corp.example" {
+		t.Errorf("%s", got)
+	}
+	l.Allow = append(l.Allow, "crates.io") // sandbox allow
+	if got := strings.Join(names(), " "); !strings.Contains(got, "crates.io") {
+		t.Errorf("a host allowed later: %s", got)
 	}
 }

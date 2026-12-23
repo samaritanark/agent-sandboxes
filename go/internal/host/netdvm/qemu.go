@@ -16,7 +16,11 @@ import (
 )
 
 // qemu is the Linux hypervisor: qemu-system-* with KVM.
-type qemu struct{ goarch string }
+type qemu struct {
+	goarch string
+	// verifyFile checks a firmware file before it is used (tests; nil: hostbin.VerifyFile).
+	verifyFile func(name, path string, uid int) error
+}
 
 const (
 	seedDisk = "seed.img"
@@ -113,7 +117,11 @@ func (q qemu) freshVars(dir string, spec vmSpec) error {
 		if p[0] != spec.Firmware {
 			continue
 		}
-		if err := hostbin.VerifyFile("qemu firmware", p[1], os.Getuid()); err != nil {
+		verify := q.verifyFile
+		if verify == nil {
+			verify = hostbin.VerifyFile
+		}
+		if err := verify("qemu firmware", p[1], os.Getuid()); err != nil {
 			return err
 		}
 		return copyVars(filepath.Join(dir, efiVars), p[1])

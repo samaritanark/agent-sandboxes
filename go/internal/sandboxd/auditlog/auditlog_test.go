@@ -304,3 +304,18 @@ func TestLastSeq(t *testing.T) {
 		t.Error("traversal")
 	}
 }
+
+func TestDNSRefusal(t *testing.T) {
+	typ, rec, ok := DNSRefusal([]byte(`{"start":"T","name":"a.evil.com","qtype":"TXT","src":"10.200.0.2","reason":"name not allowed","repeated":4,"extra":"x"}`))
+	if !ok || typ != "dns_refused" || rec["decision"] != "refused" || rec["name"] != "a.evil.com" || rec["repeated"] != 4.0 || rec["extra"] != nil {
+		t.Errorf("%s %v %v", typ, rec, ok)
+	}
+	if _, rec, ok := DNSRefusal([]byte(`{"start":"T","reason":"too many","unlisted":9}`)); !ok || rec["unlisted"] != 9.0 {
+		t.Errorf("%v %v", rec, ok)
+	}
+	for _, l := range []string{"{}", "x", `{"start":"T"}`} {
+		if _, _, ok := DNSRefusal([]byte(l)); ok {
+			t.Errorf("%s made a record", l)
+		}
+	}
+}

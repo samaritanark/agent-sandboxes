@@ -23,9 +23,9 @@
 
 rules:
   # Git smart HTTP push, on every host: the receive-pack call and its
-  # advertisement.
-  - {"host": "*", "methods": ["POST"], "path_patterns": ["/**/git-receive-pack"], "action": "deny"}
-  - {"host": "*", "methods": ["GET"], "path_patterns": ["/**/info/refs?service=git-receive-pack"], "action": "deny"}
+  # advertisement. Some servers ignore a slash at the end.
+  - {"host": "*", "methods": ["POST"], "path_patterns": ["/**/git-receive-pack", "/**/git-receive-pack/"], "action": "deny"}
+  - {"host": "*", "methods": ["GET"], "path_patterns": ["/**/info/refs?service=git-receive-pack", "/**/info/refs/?service=git-receive-pack"], "action": "deny"}
 
   # TRACE and TRACK echo the request, headers included (5.9.3).
   - {"host": "*", "methods": ["TRACE", "TRACK"], "action": "deny"}

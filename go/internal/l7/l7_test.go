@@ -211,6 +211,8 @@ func TestShippedBaseline(t *testing.T) {
 	}{
 		{"github.com", "POST", "/o/r.git/git-receive-pack", false},
 		{"github.com", "POST", "/o/r/git-receive-pack", false},
+		{"github.com", "POST", "/o/r.git/git-receive-pack/", false},
+		{"github.com", "GET", "/o/r.git/info/refs/?service=git-receive-pack", false},
 		{"gitlab.example.com", "GET", "/g/sub/r.git/info/refs?service=git-receive-pack", false},
 		{"github.com", "GET", "/o/r.git/info/refs?service=git-upload-pack", true},
 		{"github.com", "POST", "/o/r.git/git-upload-pack", true},

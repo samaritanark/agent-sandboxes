@@ -61,7 +61,7 @@ var allowed = map[string][]string{
 	"gateway/resolver":  {"egressmatch"},
 	"gateway/authz":     {"egressmatch"},
 	"gateway/broker":    {},
-	"gateway/gwpolicy":  {"l7"},
+	"gateway/gwpolicy":  {"egressmatch", "l7"},
 	"gateway/envoyconf": {"egressmatch", "l7"},
 	"tier":              {},
 	"catalogue":         {"bashcompat", "checks", "config", "deviation"},

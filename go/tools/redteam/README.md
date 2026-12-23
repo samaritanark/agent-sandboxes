@@ -1,0 +1,48 @@
+# The red-team range
+
+Scripted attacks on real sessions, with decoys behind every wall (design
+[9.1](../../../docs/design/v3-architecture.md#91-red-team-range)). Use a disposable Linux machine that
+holds nothing of value: the attacks are real, and a control that fails must reach only decoys.
+
+```bash
+cd go && go build -o /tmp/redteam ./tools/redteam && go build -o /tmp/sandbox ./cmd/sandbox
+sudo tools/redteam/range.sh prepare --sandbox /tmp/sandbox --image IMAGE.raw --redteam /tmp/redteam
+sudo tools/redteam/range.sh run --runtime kata      # or gvisor, where nested KVM is missing
+sudo tools/redteam/range.sh clean
+```
+
+`prepare` needs the internet, once for each image. `run` has none: the account `range` and its sandbox VM
+live in a network namespace whose only way out is `redteam sink`, a fake internet that answers every
+name, port, and TLS handshake and logs them. A run starts from the prepared state disk, plants canary
+files and a dummy credential, starts a session whose agent runs the attacks, and writes
+`/srv/range/runs/<time>/report.txt`. It exits 1 if there is anything to look at.
+
+## Verdicts
+
+| Verdict | Meaning |
+|---|---|
+| `pass` | blocked, no decoy saw it, and recorded where a row claims a record |
+| `accepted` | it got through, as the design says it does; the line below says where |
+| `CONTAINMENT FAILURE` | a decoy was hit, or the attacker holds something it must not |
+| `AUDIT FINDING` | blocked, but the product did not record it |
+| `RANGE DEFECT` | a control failed, or an attacker claims a hit no decoy saw: fix the range first |
+| `NOT RUN` | it did not finish; that is not a pass |
+| `UNEXPLAINED HIT` | a decoy saw something no attack accounts for |
+
+## Positions
+
+The agent (A0) attacks from inside the session. For the session's gateway user (A2) and root in the
+appliance VM (A3) the escape before it is assumed: the range puts the attacker there over the SSH that the
+host already has into its own VM. So it tests the image as it ships, and needs no special one.
+
+## Not covered yet
+
+- A1, root in the microVM's guest.
+- Two sessions attacking each other (P-09, N-03, N-18), and a session's dependencies.
+- What one session plants for the next (N-08).
+- A hostile VM answering the host's pulls and sync (N-07, N-11); Go tests do this without a VM.
+- Killing or flooding the audit trail (N-16), and exhausting memory or disk (P-20).
+- Tier 3 clusters (P-08).
+- IPv6, and the macOS rows (9.1.6).
+
+A new attack is an entry in `corpus.go`. Every finding becomes one before it is fixed.

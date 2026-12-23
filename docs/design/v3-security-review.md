@@ -145,8 +145,10 @@ before most of this code existed. **No person outside the project has reviewed t
 The [design](v3-architecture.md) sets conditions for v3.0.0 that are not met. Each needs a decision
 before the merge: do it, or record in the design's decision log that the release goes ahead without it.
 
-1. **The red-team range** (§9.1) is not built. The design has its scripted attacks run on every release
-   candidate, with a failure blocking the release.
+1. **The red-team range** (§9.1) covers part of what the design asks for. It attacks real sessions from
+   the agent, the gateway's user, and root in the VM; its [README](../../go/tools/redteam/README.md)
+   lists what it does not cover yet. The design has it run on every release candidate, with a failure
+   blocking the release.
 2. **The live-agent campaign** (§9.1.4) has not run. OQ-19 says one must run before v3.0.0.
 3. **The parity matrix** (§7) does not pass in full, which the design makes the release gate. The
    [parity checklist](v3-parity-checklist.md) goes through its 50 rows: what shows each one on macOS and

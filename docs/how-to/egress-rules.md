@@ -31,8 +31,9 @@ Every intercepted host gets the baseline that ships in the appliance image
 - publishing to npm (`registry.npmjs.org`, `registry.yarnpkg.com`), PyPI (`upload.pypi.org`,
   `test.pypi.org`, and any host's `/legacy/`), crates.io, and RubyGems.
 
-A host that is allowlisted with no rule and no binding is not intercepted, so the baseline does not
-apply there. It also carries no brokered credential to push or publish with. Add a rule for a host
+The registries named above are always intercepted while a session may reach them. Any other host that
+is allowlisted with no rule and no binding is not intercepted, so the baseline does not apply there;
+`github.com` is one unless you bind a credential to it. It also carries no brokered credential to push or publish with. Add a rule for a host
 to put the baseline on it.
 
 ## Your rules and the overlay's

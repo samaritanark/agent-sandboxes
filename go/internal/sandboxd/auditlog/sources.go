@@ -116,6 +116,31 @@ func BrokerEvent(line []byte) (typ string, rec map[string]any, ok bool) {
 	return typ, rec, true
 }
 
+// DNSRefusal turns one line of a gateway's dns.log (resolver.Refusal) into a dns_refused record: a
+// name that was looked up and refused, or a count of such lookups.
+func DNSRefusal(line []byte) (typ string, rec map[string]any, ok bool) {
+	var in map[string]any
+	if json.Unmarshal(line, &in) != nil {
+		return "", nil, false
+	}
+	rec = map[string]any{"decision": "refused"}
+	for _, k := range []string{"start", "name", "qtype", "src", "reason"} {
+		if v, ok := in[k].(string); ok && v != "" {
+			rec[k] = v
+		}
+	}
+	for _, k := range []string{"repeated", "unlisted"} {
+		if v, ok := in[k].(float64); ok && v > 0 {
+			rec[k] = v
+		}
+	}
+	if rec["name"] == nil && rec["reason"] == nil {
+		return "", nil, false
+	}
+	clip(rec)
+	return "dns_refused", rec, true
+}
+
 // Tail copies new lines of a gateway connection log, from byte offset off, into flows; it returns
 // the offset after the last complete line, for the next call.
 func Tail(path string, off int64, flows *File) (int64, error) {

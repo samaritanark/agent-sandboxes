@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -347,15 +348,16 @@ func TestFreshVars(t *testing.T) {
 
 	old := firmwarePairs["test"]
 	defer func() { firmwarePairs["test"] = old }()
-	tmp, _ := filepath.EvalSymlinks(t.TempDir())
-	os.Chmod(tmp, 0o700)
+	tmp := t.TempDir()
 	for n, b := range map[string]string{"A.vars": "VARS-A", "B.vars": "VARS-B"} {
 		os.WriteFile(filepath.Join(tmp, n), []byte(b), 0o600)
 	}
 	firmwarePairs["test"] = [][2]string{{"/fw/A", filepath.Join(tmp, "A.vars")}, {"/fw/B", filepath.Join(tmp, "B.vars")}}
-	q := qemu{goarch: "test"}
+	// the real check would refuse a template under /tmp, which every user can write to
+	var checked []string
+	q := qemu{goarch: "test", verifyFile: func(_, p string, _ int) error { checked = append(checked, filepath.Base(p)); return nil }}
 	plant()
-	if err := q.freshVars(dir, vmSpec{Firmware: "/fw/B"}); err != nil {
+	if err := q.freshVars(dir, vmSpec{Firmware: "/fw/B"}); err != nil || strings.Join(checked, " ") != "B.vars" {
 		t.Fatal(err)
 	}
 	st, _ := os.Stat(store)
@@ -364,5 +366,10 @@ func TestFreshVars(t *testing.T) {
 	}
 	if err := q.freshVars(dir, vmSpec{Firmware: "/fw/C"}); err == nil {
 		t.Error("an unknown firmware's variables were accepted")
+	}
+	plant()
+	q.verifyFile = func(string, string, int) error { return errors.New("not trusted") }
+	if err := q.freshVars(dir, vmSpec{Firmware: "/fw/B"}); err == nil {
+		t.Error("a template that is not trusted was used")
 	}
 }
