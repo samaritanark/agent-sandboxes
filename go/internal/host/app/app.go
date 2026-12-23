@@ -320,6 +320,9 @@ func (a *app) proxy(args []string) int {
 			stopHistory = a.historyWhileAttached(ep)
 		}
 	}
+	if len(args) > 0 && (args[0] == "run" || args[0] == "resume") {
+		a.ensureBrokerKey(ep) // a sandboxd restarted since the VM started has none
+	}
 	rc, err := a.env.Transport.Run(a.ctx, ep, a.vmArgvEnv(extra, args...), a.env.Stdin, a.env.Stdout, a.env.Stderr, a.env.StdinTTY)
 	stopHistory()
 	a.releaseEndpoints(ep) // a session that ended (this one, or a detached one) closes its endpoints

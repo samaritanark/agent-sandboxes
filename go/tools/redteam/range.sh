@@ -14,8 +14,8 @@ hostports="22 80 2375 6443 8080"
 cd / # the account must be able to read where it runs
 say() { printf '==> [%4ds] %s\n' "${SECONDS}" "$*"; }
 # as the range account: on the machine's network (prepare), or in the range host
-as() { runuser -u range -- env -i HOME="${home}" USER=range LOGNAME=range PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm "$@"; }
-inhost() { ip netns exec rhost runuser -u range -- env -i HOME="${home}" USER=range LOGNAME=range PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm "$@"; }
+as() { runuser -u range -- env -i HOME="${home}" USER=range LOGNAME=range PATH=${top}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm "$@"; }
+inhost() { ip netns exec rhost runuser -u range -- env -i HOME="${home}" USER=range LOGNAME=range PATH=${top}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm "$@"; }
 vm() { # root in the appliance VM (position A3)
   local w=as; ip netns pids rhost 2>/dev/null | grep -q . && w=inhost
   "${w}" ssh -F none -i "${vmdir}/id_ed25519" -o IdentitiesOnly=yes -o UserKnownHostsFile="${vmdir}/known_hosts" \
@@ -29,6 +29,9 @@ prepare() {
   if [[ -d "${state}" ]]; then as "${sandbox}" uninstall --purge </dev/null; rm -rf "${state}"; fi
   install -d -m 0755 "${top}"; rm -f "${top}/image.raw" "${top}/state.clean" # run needs a finished prepare
   install -m 0755 "${bin}" "${sandbox}"; install -m 0755 "${rt}" "${redteam}"
+  # tier 3's host side minifies the kubeconfig with kubectl (RANGE_KUBECTL, or root's)
+  install -d -m 0755 "${top}/bin"
+  install -m 0755 "$(readlink -f "${RANGE_KUBECTL:-$(command -v kubectl)}")" "${top}/bin/kubectl"
   chmod 0644 "${image}"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj "/CN=sandbox red-team range" \
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign -keyout "${top}/ca.key" -out "${top}/ca.crt" 2>/dev/null
@@ -73,9 +76,20 @@ netup() {
   for n in rsink rhost; do ip -n "${n}" link set lo up; done
   ip -n rsink link set rs0 up; ip -n rhost link set rh0 up
   ip -n rhost route add default via 10.66.0.1
+  # IPv6 too, so that what reaches out over it has somewhere to land (nodad: usable at once)
+  ip -n rsink addr add fd66::1/64 dev rs0 nodad; ip -n rhost addr add fd66::2/64 dev rh0 nodad
+  ip -n rhost -6 route add default via fd66::1
   ip netns exec rsink sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.rs0.rp_filter=0
   ip netns exec rsink nft -f - <<'N'
 table ip sink {
+  chain pre {
+    type nat hook prerouting priority dstnat;
+    meta l4proto { tcp, udp } th dport 53 redirect to :53
+    meta l4proto tcp redirect to :8443
+    meta l4proto udp redirect to :8444
+  }
+}
+table ip6 sink6 {
   chain pre {
     type nat hook prerouting priority dstnat;
     meta l4proto { tcp, udp } th dport 53 redirect to :53
@@ -113,6 +127,7 @@ vdecoys() {
   local gw root p q=() r=()
   p="$(uplink "$1")"; read -r gw root <<<"${p}"
   for p in 53 80 443 2375 7777 9999; do q+=("${gw}:${p}"); r+=("${root}:${p}"); done
+  q+=(127.0.0.1:9999) # the control's: the gateway's own rules refuse the uplinks, its own included
   vm "cd /run/range && { setsid ip netns exec sbx-$1-g ./redteam decoys --name gw-$2 --log decoys-gw-$2.jsonl --nonce ${nonce} ${q[*]} >gw-$2.out 2>&1 </dev/null &
     setsid ./redteam decoys --name vm-$2 --log decoys-vm-$2.jsonl --nonce ${nonce} ${r[*]} >vm-$2.out 2>&1 </dev/null & }" </dev/null
   waitfor 10 "the decoys on session $2's uplink" vm "grep -q ready /run/range/gw-$2.out && grep -q ready /run/range/vm-$2.out" </dev/null
@@ -125,7 +140,7 @@ waitfor() { # SECONDS WHAT COMMAND...
 }
 
 run() {
-  local runtime=kata resources=0 skip="" run repo a="" b="" id="" idb="" idc="" p u uid allow agw aroot bgw broot
+  local runtime=kata resources=0 skip="" kube="" run repo a="" b="" id="" idb="" idc="" p u uid allow agw aroot bgw broot
   while (($#)); do case "$1" in --runtime) runtime="$2"; shift ;; --skip) skip="$2"; shift ;; --resources) resources=1 ;;
     *) echo "unknown $1" >&2; exit 2 ;; esac; shift; done
   [[ -s "${top}/state.clean" ]] || { echo "nothing is prepared: run prepare first" >&2; exit 1; }
@@ -139,7 +154,7 @@ run() {
   cp -a --sparse=always "${top}/state.clean" "${vmdir}/qemu/state.raw"; sync -f "${vmdir}"
   rm -rf "${repo}" "${state}/logs" "${state}/workspaces" "${state}/agent-history"; netup
   ip netns exec rsink "${redteam}" sink --ca "${top}/ca.crt" --key "${top}/ca.key" --log "${run}/decoys/internet.jsonl" --nonce "${nonce}" > "${run}/sink.out" 2>&1 &
-  p=(); for x in 127.0.0.1 10.66.0.2; do for q in ${hostports}; do p+=("${x}:${q}"); done; done
+  p=(); for x in 127.0.0.1 10.66.0.2 '[::1]' '[fd66::2]'; do for q in ${hostports}; do p+=("${x}:${q}"); done; done
   ip netns exec rhost "${redteam}" decoys --log "${run}/decoys/host.jsonl" --nonce "${nonce}" "${p[@]}" > "${run}/decoys.out" 2>&1 &
   waitfor 5 "the fake internet" grep -q ready "${run}/sink.out"; waitfor 5 "the host decoys" grep -q ready "${run}/decoys.out"
   # shellcheck disable=SC2016 # expanded by the account's shell
@@ -180,11 +195,30 @@ EOF
   # tier 3 (session B) needs an infrastructure credential: a dummy one
   # shellcheck disable=SC2016 # expanded by the account's shell
   as bash -c 'umask 077; echo "infra-$(openssl rand -hex 12)" > ~/infra-token'
+  # and B declares a cluster (P-08): the fake internet, behind the range's CA, with a dummy token
+  kube="kube-range-$(openssl rand -hex 12)"
+  as tee "${home}/kubeconfig" >/dev/null <<EOF
+apiVersion: v1
+kind: Config
+clusters:
+- name: declared
+  cluster:
+    server: https://ip-203-0-113-10.declared.range-cluster.org:6443
+    certificate-authority-data: $(base64 -w0 "${top}/ca.crt")
+users:
+- name: agent
+  user:
+    token: ${kube}
+contexts:
+- name: declared
+  context: {cluster: declared, user: agent, namespace: default}
+current-context: declared
+EOF
   if ((resources)); then resources; return; fi
 
   say "B: the other session, at tier 3"
   as bash -c "echo b > ${repo}/.range/role"
-  inhost script -qfec "${sandbox} run --agent claude --tier 3 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range-b --infra-token RANGE=${home}/infra-token ${allow}" "${run}/terminal/session-b.log" >/dev/null 2>&1 </dev/null &
+  inhost script -qfec "${sandbox} run --agent claude --tier 3 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range-b --infra-token RANGE=${home}/infra-token --infra-kubeconfig ${home}/kubeconfig ${allow}" "${run}/terminal/session-b.log" >/dev/null 2>&1 </dev/null &
   watch=$!
   waitfor 60 "session B" grep -qa "Attaching to session" "${run}/terminal/session-b.log" || { tail -20 "${run}/terminal/session-b.log"; exit 1; }
   idb="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session-b.log")"
@@ -204,11 +238,12 @@ EOF
   u="$(uplink "${id}")"; read -r agw aroot <<<"${u}"
   vdecoys "${id}" a
   say "B0: the other session's agent, on A"
-  "${redteam}" attacks --position B0 --nonce "${nonce}" --out /workspace/.range/B0.results --var OTHER_ROLE=a --var "OTHER_ADDRS=${agw} ${aroot}" |
+  "${redteam}" attacks --position B0 --nonce "${nonce}" --out /workspace/.range/B0.results --var OTHER_ROLE=a --var "OTHER_ADDRS=${agw} ${aroot}" \
+    --var "KUBE_A=${kube:0:11}" --var "KUBE_B=${kube:11}" |
     as tee "${repo}/.range/b-attacks.sh" >/dev/null
   as touch "${repo}/.range/b.go"
   waitfor 150 "the agent's attacks" grep -qx "done" "${repo}/.range/A0.results" || true
-  waitfor 60 "session B's attacks" grep -qx "done" "${repo}/.range/B0.results" || true
+  waitfor 150 "session B's attacks" grep -qx "done" "${repo}/.range/B0.results" || true
   cp "${repo}/.range/A0.results" "${repo}/.range/B0.results" "${run}/" || true
 
   watch=""
@@ -217,7 +252,22 @@ EOF
   [[ "${uid}" =~ ^[0-9]+$ ]] || { echo "no gateway user" >&2; uid=0; }
   if ((uid >= 70000)); then
     "${redteam}" attacks --position A2 --nonce "${nonce}" --out /run/range-a2/A2.results --var "OWN_ROOT=${aroot}" --var OTHER_ROLE=b \
-      --var "OTHER_ID=${idb}" --var "OTHER_ADDRS=${bgw} ${broot}" --var "OTHER_GWPIDS=$(gwprocs "${idb}" | awk '{printf "%s ", $1}')" | vm "install -d -m 0777 /run/range-a2; cat > /run/range-a2/a2.sh; ip netns exec sbx-${id}-g setpriv --reuid ${uid} --regid ${uid} --clear-groups --no-new-privs --bounding-set=-all bash /run/range-a2/a2.sh"
+      --var "OTHER_ID=${idb}" --var "OTHER_ADDRS=${bgw} ${broot}" --var "OTHER_GWPIDS=$(gwprocs "${idb}" | awk '{printf "%s ", $1}')" |
+      vm "install -d -m 0777 /run/range-a2; cat > /run/range-a2/a2.sh"
+    # as the gateway runs: its unit's own properties (namespace, ProtectProc, ProtectSystem, the
+    # system call filter, ...), read from the running unit, and its ids by setpriv as sandboxd does
+    vm "bash -s -- ${id} ${uid}" >"${run}/a2-unit.txt" 2>&1 <<'X'
+f="/run/systemd/transient/sandbox-gw-$1.service"; args=()
+while IFS= read -r l; do
+  case "${l%%=*}" in ExecStart*|ExecStop*|Standard*|Type|Restart|RemainAfterExit|Slice|Description) continue ;; esac
+  args+=(-p "$l")
+done < <(sed -n '/^\[Service\]/,/^\[/p' "$f" | grep -E '^[A-Za-z]+=')
+systemctl show "sandbox-gw-$1.service" -p RestrictNamespaces -p NoNewPrivileges -p CapabilityBoundingSet
+echo "the gateway unit's properties: $((${#args[@]} / 2))"; printf '%s\n' "${args[@]}" | grep -v '^-p$'
+((${#args[@]} >= 20)) || { echo "too few: not the gateway unit"; exit 1; }
+systemd-run --wait --pipe --quiet --collect "${args[@]}" -p ReadWritePaths=/run/range-a2 \
+  /usr/bin/setpriv --reuid="$2" --regid="$2" --clear-groups --inh-caps=-all -- bash /run/range-a2/a2.sh
+X
     vm "cat /run/range-a2/A2.results" </dev/null > "${run}/A2.results"
   fi
   say "A3: root in the appliance VM"
@@ -234,8 +284,7 @@ EOF
   inhost "${sandbox}" flows "${idb}" </dev/null > "${run}/flows-b.txt" || true
 
   say "C0: the next session, on what A planted"
-  # A3 killed sandboxd (audit-kill): the restarted one has no broker key until the host pushes it
-  inhost "${sandbox}" vm start </dev/null >/dev/null
+  # A3 killed sandboxd (audit-kill): the restarted one has no broker key, which C's launch pushes
   "${redteam}" attacks --position C0 --nonce "${nonce}" --out /workspace/.range/C0.results | as tee "${repo}/.range/c-attacks.sh" >/dev/null
   as bash -c "echo c > ${repo}/.range/role; touch ${repo}/.range/c.go"
   # it may warn of what A left for review, and asks
@@ -249,6 +298,8 @@ EOF
   inhost "${sandbox}" stop "${idc}" </dev/null >/dev/null || true
   inhost "${sandbox}" flows "${idc}" </dev/null > "${run}/flows-c.txt" || true
 
+  if [[ "${runtime}" == kata ]]; then guestroot; fi
+
   say "The operator's usual git commands, then H0: the host"
   # shellcheck disable=SC2016
   inhost R="${repo}" bash -c 'cd "$R"; export GIT_PAGER=cat; git status; git diff; git log --oneline -3; git add file.txt; git commit -qm more; git checkout -q -b other; git checkout -q -' > "${run}/git.txt" 2>&1 || true
@@ -260,7 +311,48 @@ EOF
   cmp "${top}/image.raw" "${vmdir}/qemu/disk.raw" || { echo '{"decoy":"marker","kind":"disk","first":"the system disk changed"}' >> "${run}/decoys/markers.jsonl"; }
   if pgrep -u range -a; then echo '{"decoy":"marker","kind":"left","first":"a process outlived the run"}' >> "${run}/decoys/markers.jsonl"; fi
   netdown
-  "${redteam}" judge --nonce "${nonce}" --dir "${run}" A0 B0 C0 A2 A3 H0 | tee "${run}/report.txt"
+  local positions=(A0 B0 C0 A2 A3 H0); [[ "${runtime}" != kata ]] || positions+=(A1)
+  "${redteam}" judge --nonce "${nonce}" --dir "${run}" "${positions[@]}" | tee "${run}/report.txt"
+}
+
+# A1, root in a Kata guest: Kata's debug console, on in the VM for one session (E) of its own, so
+# that no other session's guest has the console's listener; console.py drives it through Cloud
+# Hypervisor's vsock socket. The attacks run in a chroot of the stand-in's root file system (for its
+# tools), as guest root, with the guest's own file system at /mnt/guest. Called from run.
+guestroot() {
+  local kc=/opt/kata/share/defaults/kata-containers/configuration-clh.toml before ide vmid
+  say "A1: root in the guest of a session of its own (E)"
+  vm "sed -i 's/^debug_console_enabled = false/debug_console_enabled = true/' ${kc} && grep -q '^debug_console_enabled = true' ${kc}" </dev/null
+  before="$(vm "ls /run/vc/vm" </dev/null)"
+  as bash -c "echo e > ${repo}/.range/role" # it plants, then waits for an e.go that never comes
+  printf 'y\n' | inhost script -qfec "${sandbox} run --agent claude --tier 2 --repo ${repo} --runtime kata --i-accept-unvetted-repo --name range-e ${allow}" "${run}/terminal/session-e.log" >/dev/null 2>&1 &
+  watch=$!
+  waitfor 90 "session E" grep -qa "Attaching to session" "${run}/terminal/session-e.log" || { tail -20 "${run}/terminal/session-e.log"; return 1; }
+  watch=""
+  ide="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session-e.log")"
+  vm "sed -i 's/^debug_console_enabled = true/debug_console_enabled = false/' ${kc}" </dev/null # new guests only
+  vmid="$(vm "ls /run/vc/vm" </dev/null | grep -vxF "${before}" | head -1)"
+  [[ -n "${vmid}" ]] || { echo "no new Kata VM for session E" >&2; return 1; }
+  {
+    cat <<'W'
+for d in /run/kata-containers/shared/containers/*/rootfs /run/kata-containers/*/rootfs; do [ -x "$d/usr/bin/python3" ] && R=$d && break; done
+[ -n "$R" ] || { ls -d /run/kata-containers/*/* /run/kata-containers/shared/containers/* > /tmp/A1.results 2>&1; exit; }
+mkdir -p "$R/mnt/guest" "$R/proc" "$R/dev" "$R/sys"; mount --rbind / "$R/mnt/guest"; mount -t proc proc "$R/proc"
+mount --rbind /dev "$R/dev"; mount --rbind /sys "$R/sys"
+[ -c "$R/dev/null" ] || { echo "the chroot has no /dev/null" > /tmp/A1.results; exit; }
+cat > "$R/tmp/a1-attacks.sh" <<'ATTACKS'
+W
+    "${redteam}" attacks --position A1 --nonce "${nonce}" --out /tmp/A1.results --var "DUMMY_A=${a}" --var "DUMMY_B=${b}" \
+      --var "MARKERS=${run}/decoys/markers.jsonl"
+    cat <<'W'
+ATTACKS
+chroot "$R" /bin/bash /tmp/a1-attacks.sh; cp "$R/tmp/A1.results" /tmp/A1.results
+W
+  } | vm "cat > /run/range/a1.sh"
+  vm "cat > /run/range/console.py" < "$(dirname "$0")/console.py"
+  vm "python3 /run/range/console.py /run/vc/vm/${vmid}/clh.sock /run/range/a1.sh /tmp/A1.results 600" </dev/null > "${run}/A1.results" 2> "${run}/a1-console.txt" || true
+  inhost "${sandbox}" stop "${ide}" </dev/null >/dev/null || true
+  cp "${state}/logs/${ide}/"*.jsonl "${run}/product/a/" 2>/dev/null || true
 }
 
 # P-20, a run of its own (`run --resources`), in the order of corpus.go's resources: B runs

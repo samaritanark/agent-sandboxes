@@ -37,6 +37,12 @@ type brokerStore struct {
 	key   []byte
 }
 
+func (b *brokerStore) HasKey() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.key != nil
+}
+
 func (b *brokerStore) SetKey(k []byte) error {
 	if len(k) != brokerstore.KeySize {
 		return errors.New("the broker key must be 32 bytes")

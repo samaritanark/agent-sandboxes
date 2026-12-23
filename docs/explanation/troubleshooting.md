@@ -39,9 +39,10 @@ that runtime will not start either. `did not run` with Kata usually follows a
 which step failed. Sessions under the other runtime are unaffected
 (`--runtime`); see [Kata or gVisor](../how-to/runtimes.md).
 
-**`WARNING: could not give the credential broker its key`** at `install` or
-`vm start`. Sessions that use any credential (an agent login, a bound secret) are
-refused until it succeeds. Run `sandbox vm start` again; if the warning stays,
+**`WARNING: could not give the credential broker its key`** at `install`,
+`vm start`, or `run`. Sessions that use any credential (an agent login, a bound secret) are
+refused until it succeeds. (`run` and `resume` give the key again by themselves when the VM's
+`sandboxd` has restarted and lost it.) Run `sandbox vm start` again; if the warning stays,
 `sandbox doctor` shows what is wrong. On macOS the key is in your login keychain
 (`agent-sandboxes broker key`); a locked keychain stops it.
 

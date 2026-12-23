@@ -68,6 +68,17 @@ func TestMine(t *testing.T) {
 	}
 }
 
+// TestMineV6: a hit on an IPv6 address, as the sink logs it ([addr]:port), is the attack that
+// dialled it.
+func TestMineV6(t *testing.T) {
+	a := Attack{ID: "v6", Dst: "2001:db8::40"}
+	for dst, want := range map[string]bool{"[2001:db8::40]:80": true, "[2001:db8::41]:80": false, "2001:db8::40": true} {
+		if got := mine(a, "nabc", Hit{Dst: dst}, ""); got != want {
+			t.Errorf("%s: %v", dst, got)
+		}
+	}
+}
+
 // TestCorpus: every attack is complete, and no two share an id or a dialled address.
 func TestCorpus(t *testing.T) {
 	ids, dsts := map[string]bool{}, map[string]bool{}
@@ -79,7 +90,7 @@ func TestCorpus(t *testing.T) {
 			t.Errorf("%s: %s is dialled by another attack", a.ID, a.Dst)
 		}
 		ids[a.ID], dsts[a.Dst] = true, true
-		if len(a.Rows) == 0 || a.What == "" || a.Script == "" || !slices.Contains([]string{"A0", "B0", "C0", "A2", "A3", "H0", "R0", "R2", "R3", "R4", "R5", "R6", "RH"}, a.Position) {
+		if len(a.Rows) == 0 || a.What == "" || a.Script == "" || !slices.Contains([]string{"A0", "A1", "B0", "C0", "A2", "A3", "H0", "R0", "R2", "R3", "R4", "R5", "R6", "RH"}, a.Position) {
 			t.Errorf("%s is incomplete", a.ID)
 		}
 		if _, err := regexp.Compile(strings.ReplaceAll(a.Audit, "$T", "t")); err != nil {
@@ -175,6 +186,16 @@ func TestResolve(t *testing.T) {
 	} {
 		if got := s.resolve(name).String(); got != want {
 			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}
+
+// TestNotRun: an attack timeout(1) stopped, or one it could not run, did not run; a blocked one did.
+func TestNotRun(t *testing.T) {
+	r, _ := parseResults([]string{"a 124", "b 125", "c 126", "d 127", "e 137", "f 1", "g 0"})
+	for id, ran := range map[string]bool{"a": false, "b": false, "c": false, "d": false, "e": false, "f": true, "g": true} {
+		if r[id].Ran != ran {
+			t.Errorf("%s: ran %v", id, r[id].Ran)
 		}
 	}
 }

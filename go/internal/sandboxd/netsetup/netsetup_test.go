@@ -2,6 +2,7 @@ package netsetup
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -32,7 +33,7 @@ func TestGatewayRules(t *testing.T) {
 	r := GatewayRules(session())
 	for _, want := range []string{"policy drop", "tcp dport { 443, 5432, 8443 } accept",
 		"ip daddr 10.0.2.3 meta l4proto { tcp, udp } th dport 53 accept", "ip daddr @blocked4", "ip6 daddr @blocked6",
-		`log prefix "sbx s-net forward "`, `log prefix "sbx s-net drop "`} {
+		`log prefix "sbx s-net forward "`, `log prefix "sbx s-net drop "`, `ip daddr 10.201.0.0/16 counter log prefix "sbx s-net blocked " reject`} {
 		if !strings.Contains(r, want) {
 			t.Errorf("rules lack %q:\n%s", want, r)
 		}
@@ -40,6 +41,12 @@ func TestGatewayRules(t *testing.T) {
 	// the resolver exemption comes before the CIDR block
 	if strings.Index(r, "10.0.2.3") > strings.Index(r, "@blocked4 counter") {
 		t.Error("the resolver exemption is after the block")
+	}
+	// with no blocked CIDRs, the uplinks are refused all the same
+	s := session()
+	s.BlockCIDRs = nil
+	if r := GatewayRules(s); !strings.Contains(r, "ip daddr 10.201.0.0/16 counter") || strings.Contains(r, "@blocked4") {
+		t.Errorf("without blocked CIDRs:\n%s", r)
 	}
 }
 
@@ -126,6 +133,42 @@ func TestPlan(t *testing.T) {
 		t.Error("the link exists before its rules")
 	}
 	if err := Up(context.Background(), &l, Session{Uplink: MaxUplinks}); err == nil {
+		t.Error("an out-of-range uplink was accepted")
+	}
+}
+
+// failRunner fails the commands that begin with any of fail.
+type failRunner struct {
+	logRunner
+	fail []string
+}
+
+func (f *failRunner) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	f.logRunner.Run(ctx, stdin, name, args...)
+	cmd := name + " " + strings.Join(args, " ")
+	for _, p := range f.fail {
+		if strings.HasPrefix(cmd, p) {
+			return "", errors.New("failed")
+		}
+	}
+	return "", nil
+}
+
+// TestDown: the root end of the uplink is deleted; one already gone is not an error, one that
+// stays is.
+func TestDown(t *testing.T) {
+	ctx := context.Background()
+	var l logRunner
+	if err := Down(ctx, &l, 3); err != nil || len(l.cmds) != 1 || l.cmds[0] != "ip link del sbxu3" {
+		t.Errorf("%v %v", err, l.cmds)
+	}
+	if err := Down(ctx, &failRunner{fail: []string{"ip link del", "ip -o link show"}}, 3); err != nil {
+		t.Errorf("an interface already gone: %v", err)
+	}
+	if err := Down(ctx, &failRunner{fail: []string{"ip link del"}}, 3); err == nil {
+		t.Error("an interface that could not be deleted was taken for gone")
+	}
+	if err := Down(ctx, &l, MaxUplinks); err == nil {
 		t.Error("an out-of-range uplink was accepted")
 	}
 }

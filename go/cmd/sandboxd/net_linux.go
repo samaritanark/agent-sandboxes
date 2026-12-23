@@ -59,6 +59,10 @@ func (network) Up(ctx context.Context, s netsetup.Session) error {
 	return netsetup.Up(ctx, execRunner{}, s)
 }
 
+func (network) DownUplink(ctx context.Context, n int) error {
+	return netsetup.Down(ctx, execRunner{}, n)
+}
+
 func (network) HostEndpoints(ctx context.Context, eps []netsetup.HostEndpoint) error {
 	script, err := netsetup.HostEndpointsScript(eps)
 	if err != nil {

@@ -124,6 +124,12 @@ type fakeNet struct {
 	ups     []netsetup.Session
 	direct  map[string][]netip.Addr // the last DirectIPs call, by gateway namespace
 	dirErr  error
+	downs   []int // each DownUplink call
+}
+
+func (f *fakeNet) DownUplink(_ context.Context, n int) error {
+	f.downs = append(f.downs, n)
+	return nil
 }
 
 func (f *fakeNet) DirectIPs(_ context.Context, ns string, ips []netip.Addr) error {
@@ -352,7 +358,10 @@ func TestStartAndStop(t *testing.T) {
 	if !strings.HasSuffix(last, "destroy db.s-one,destroy s-one,stop gateway s-one") && !strings.HasSuffix(last, "destroy s-one,destroy db.s-one,stop gateway s-one") {
 		t.Errorf("calls %s", last)
 	}
-	// the uplink is free again
+	// the uplink's interfaces are deleted (whatever holds the namespace), and the index is free again
+	if len(r.net.downs) != 1 || r.net.downs[0] != 0 {
+		t.Errorf("uplinks deleted: %v", r.net.downs)
+	}
 	if _, err := r.d.Start(ctx, spec("s-two", 2048)); err != nil || r.net.uplinks[1] != 0 {
 		t.Errorf("uplink reuse: %v %v", r.net.uplinks, err)
 	}
@@ -775,6 +784,7 @@ type fakeBroker struct {
 }
 
 func (f *fakeBroker) SetKey(k []byte) error    { f.key = append([]byte(nil), k...); return nil }
+func (f *fakeBroker) HasKey() bool             { return f.key != nil }
 func (f *fakeBroker) Put(string, []byte) error { return nil }
 func (f *fakeBroker) Delete(ref string) error {
 	f.refs = slices.DeleteFunc(f.refs, func(r string) bool { return r == ref })
@@ -1084,6 +1094,21 @@ func TestBrokerList(t *testing.T) {
 	resp := r.d.call(context.Background(), Request{Op: "broker-list"})
 	if !resp.OK || len(resp.Bindings) != 1 || !resp.Bindings["secret.X"].Readable {
 		t.Errorf("%+v", resp)
+	}
+}
+
+// TestBrokerHasKey: broker-has-key says whether the host has pushed the store key, so that the
+// host can push it to a restarted sandboxd before a launch needs it.
+func TestBrokerHasKey(t *testing.T) {
+	r := newRig(t)
+	b := &fakeBroker{}
+	r.d.Broker = b
+	if resp := r.d.call(context.Background(), Request{Op: "broker-has-key"}); !resp.OK || resp.Detail != "no" {
+		t.Errorf("before the push: %+v", resp)
+	}
+	b.SetKey(make([]byte, 32))
+	if resp := r.d.call(context.Background(), Request{Op: "broker-has-key"}); !resp.OK || resp.Detail != "yes" {
+		t.Errorf("after the push: %+v", resp)
 	}
 }
 

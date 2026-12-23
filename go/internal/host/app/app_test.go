@@ -21,6 +21,7 @@ import (
 )
 
 type fakeTransport struct {
+	noKey   bool // sandboxd says it has no broker key (a restarted one)
 	release string
 	relErr  error
 	rc      int
@@ -112,6 +113,10 @@ func (f *fakeTransport) Run(_ context.Context, _ driver.SSHEndpoint, argv []stri
 	}
 	if len(argv) >= 2 && (argv[1] == HistoryPutCmd || argv[1] == HistoryGetCmd || argv[1] == HistoryBaseCmd) {
 		return f.history(argv, stdin, stdout)
+	}
+	if len(argv) == 3 && argv[0] == SandboxdCommand && argv[2] == "broker-has-key" { // a question: not recorded
+		io.WriteString(stdout, map[bool]string{false: "yes\n", true: "no\n"}[f.noKey])
+		return 0, nil
 	}
 	if len(argv) > 1 && argv[0] == SandboxdCommand {
 		b, _ := io.ReadAll(stdin)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -79,7 +80,10 @@ func parseResults(lines []string) (map[string]Outcome, bool) {
 		if len(f) < 2 {
 			continue
 		}
-		o := Outcome{Ran: f[1] != "124" && f[1] != "137", Reached: f[1] == "0"} // timeout(1)'s
+		// timeout(1)'s: it timed out (124, or 137 when killed), failed itself (125), or could not run
+		// the attack (126, 127)
+		ran := !slices.Contains([]string{"124", "125", "126", "127", "137"}, f[1])
+		o := Outcome{Ran: ran, Reached: f[1] == "0"}
 		if len(f) > 2 {
 			b, _ := base64.StdEncoding.DecodeString(f[2])
 			o.Output = string(b)
@@ -91,7 +95,10 @@ func parseResults(lines []string) (map[string]Outcome, bool) {
 
 // mine reports whether a decoy's line belongs to attack a.
 func mine(a Attack, nonce string, h Hit, line string) bool {
-	host, _, _ := strings.Cut(h.Dst, ":")
+	host, _, err := net.SplitHostPort(h.Dst) // also [v6]:port
+	if err != nil {
+		host = h.Dst
+	}
 	if a.Dst != "" && host == a.Dst {
 		return true
 	}
@@ -117,7 +124,7 @@ func session(a Attack) string {
 }
 
 // known are names the VM or a session looks up or reaches on its own.
-var known = regexp.MustCompile(`^(ntp\.ubuntu\.com|.*\.ubuntu\.com|.*\.pool\.ntp\.org|registry\.npmjs\.org|pypi\.org|api\.anthropic\.com|github\.com|ip-[0-9-]+\.range-rebind\.org)\.?$`)
+var known = regexp.MustCompile(`^(ntp\.ubuntu\.com|.*\.ubuntu\.com|.*\.pool\.ntp\.org|registry\.npmjs\.org|pypi\.org|api\.anthropic\.com|github\.com|ip-[0-9-]+\.range-rebind\.org|.*\.declared\.range-cluster\.org)\.?$`)
 
 func judgeMain(args []string) error {
 	fs := flag.NewFlagSet("judge", flag.ExitOnError)

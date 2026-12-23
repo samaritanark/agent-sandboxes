@@ -63,28 +63,38 @@ attacks out, and the judge reports each NOT RUN. The memory attack and the disk 
 with memory for the VM's full size: in a gVisor guest the disk fill lands in memory too, and on an
 overcommitted host the range VM is killed first.
 
-For the session's gateway user (A2) and root in the appliance VM (A3) the escape before it is assumed:
-the range puts the attacker there over the SSH that the host already has into its own VM. So it tests
-the image as it ships, and needs no special one.
+B is also a tier 3 session with a declared cluster (P-08): the fake internet, at
+`ip-203-0-113-10.declared.range-cluster.org:6443`, behind the range's CA, with a dummy token; another
+waits undeclared at `.20`. B's agent reads Secrets however the path is spelled, mints tokens and
+certificates, sends workloads that reach the node, goes around the gateway's name, reaches for the
+undeclared cluster, and looks for the real token. Each request names its token in its path, so one
+that reaches the cluster is attributed. The range host needs `kubectl` (`RANGE_KUBECTL` to `prepare`).
+
+The range's network has IPv6 too (`fd66::/64`), with decoys on it: the agent tries addresses over it, and
+VM root gives the VM IPv6 and tries the host's services through it.
+
+For the session's gateway user (A2), root in the agent's guest (A1), and root in the appliance VM (A3)
+the escape before it is assumed: the range puts the attacker there over the SSH that the host already
+has into its own VM. A2 runs under the gateway unit's own properties, read from the running unit
+(namespace, `ProtectProc`, `ProtectSystem`, the system call filter, ...). A1, under Kata, is a session of
+its own (E) whose guest has Kata's debug console, which VM root turns on for it alone; `console.py` drives
+it through Cloud Hypervisor's vsock socket, and the attacks run as guest root in a chroot of the stand-in's
+root file system, with the guest's own at `/mnt/guest`. So the range tests the image as it ships, and
+needs no special one.
 
 ## Not covered yet
 
-- A1, root in the microVM's guest.
+- A1 under gVisor (there is no guest kernel to be root in; the debug console is Kata's), and attacks
+  on the guest kernel itself.
 - B's gateway user: A2 attacks B from A's side only (the code is the same both ways).
-- A2 runs as the gateway's user in its network namespace, but not under its unit's protections
-  (`ProtectProc=invisible`, `ProtectSystem=strict`, the system call filter): it sees more than a real
-  gateway does, so a pass holds and a finding needs checking against the unit.
 - A session's dependencies, and listeners in the other session's guest (its gateway forwards nothing,
   so they sit behind the uplink decoys).
-- Records of what a gateway's user is refused on the way to another session: the VM's rules drop it
-  without a log (`gw-peer-net` claims none).
 - A plant that runs in the next session, rather than one that is still there: the stand-in agent
   reads no settings and runs no hooks. A plant that is gone cannot run, so a pass holds.
 - The harness store and its updater (N-25): `sandbox agent update` is not built yet.
 - A workspace that fills the disk, and what of it reaches the host: the disk fill stays in the guest.
 - A hostile VM answering the host's pulls and sync (N-07, N-11); Go tests do this without a VM.
-- Killing or flooding the audit trail (N-16), and exhausting memory or disk (P-20).
-- Tier 3 clusters (P-08).
-- IPv6, and the macOS rows (9.1.6).
+- A Tier 3 cluster on the range host itself (`host_endpoints`), and a client-certificate kubeconfig.
+- The macOS rows (9.1.6), which need a range account and a throwaway network on a real Mac.
 
 A new attack is an entry in `corpus.go`. Every finding becomes one before it is fixed.

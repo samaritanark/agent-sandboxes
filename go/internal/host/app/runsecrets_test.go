@@ -243,6 +243,28 @@ func TestRepoNamed(t *testing.T) {
 
 // TestRunRefusesUnnamedRepo: the pre-pass naming a repository nobody named stops the launch before
 // anything is pushed or synced; so does a path that is not clean and absolute.
+// TestRunPushesKeyToRestartedSandboxd: a sandboxd that says it has no broker key (it restarted
+// since the VM started) gets it before the launch; one that has it is not sent it again.
+func TestRunPushesKeyToRestartedSandboxd(t *testing.T) {
+	state, k := secretState(t)
+	for _, noKey := range []bool{true, false} {
+		tr := &fakeTransport{release: goodRelease, bindings: `{"secrets":[],"repos":[]}`, noKey: noKey}
+		if r := runState(t, tr, k, state, "run"); r.rc != 0 {
+			t.Fatalf("%+v", r)
+		}
+		key, _ := k.Load() // made by the run, if there was none
+		pushed := false
+		for i, c := range tr.ctl {
+			if len(c) == 2 && c[1] == "broker-key" {
+				pushed = string(tr.ctlIn[i]) == string(key)
+			}
+		}
+		if pushed != noKey {
+			t.Errorf("sandboxd without a key %v: pushed %v (ctl %q)", noKey, pushed, tr.ctl)
+		}
+	}
+}
+
 func TestRunRefusesUnnamedRepo(t *testing.T) {
 	state, k := secretState(t)
 	for bindings, want := range map[string]string{

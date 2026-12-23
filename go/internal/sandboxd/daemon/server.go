@@ -24,7 +24,7 @@ const Socket = "/run/sandboxd.sock"
 
 // Request is one call on sandboxd's socket. One request per connection.
 type Request struct {
-	Op     string          `json:"op"` // start, stop, heartbeat, list, attach, allow (Args: the names), canary, broker-key, broker-put, broker-delete, broker-list
+	Op     string          `json:"op"` // start, stop, heartbeat, list, attach, allow (Args: the names), canary, broker-key, broker-has-key, broker-put, broker-delete, broker-list
 	Spec   json.RawMessage `json:"spec,omitempty"`
 	ID     string          `json:"id,omitempty"` // a session, or for broker-put and broker-delete a credential reference
 	Reason string          `json:"reason,omitempty"`
@@ -232,9 +232,12 @@ func (d *Daemon) call(ctx context.Context, req Request) Response {
 			return fail(err)
 		}
 		return Response{OK: true, ID: req.ID, Exp: exp}
-	case "broker-key", "broker-put", "broker-delete", "broker-list":
+	case "broker-key", "broker-has-key", "broker-put", "broker-delete", "broker-list":
 		if d.Broker == nil {
 			return fail(errors.New("sandboxd has no broker store"))
+		}
+		if req.Op == "broker-has-key" { // yes or no; a restarted sandboxd has none until the host pushes it
+			return Response{OK: true, Detail: map[bool]string{true: "yes", false: "no"}[d.Broker.HasKey()]}
 		}
 		var err error
 		var refs []string

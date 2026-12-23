@@ -10,6 +10,7 @@
 //	sandboxd ctl list               list sessions
 //	sandboxd ctl attach ID -- CMD...  run CMD in the session's agent microVM with this terminal
 //	sandboxd ctl broker-key         take the broker store key on stdin (the host pushes it)
+//	sandboxd ctl broker-has-key     whether it has the key: yes or no
 //	sandboxd ctl broker-put REF     store REF's entry, sealed by the host, from stdin
 //	sandboxd ctl broker-delete REF  remove REF's entry
 //	sandboxd ctl broker-list        list the stored references
@@ -40,7 +41,7 @@ const KubeRoot = "/run/sandbox-kube"
 
 func usage() int {
 	fmt.Fprintln(os.Stderr, "usage: sandboxd serve | sandboxd ctl start SPEC.json | stop ID [REASON] | heartbeat ID | list | attach ID -- CMD... |\n"+
-		"       broker-key < KEY | broker-put REF < SEALED | broker-delete REF | broker-list")
+		"       broker-key < KEY | broker-has-key | broker-put REF < SEALED | broker-delete REF | broker-list")
 	return 2
 }
 
@@ -114,6 +115,8 @@ func ctl(args []string) int {
 		}
 		defer brokerstore.Wipe(k)
 		req = daemon.Request{Op: "broker-key", Key: k}
+	case args[0] == "broker-has-key" && len(args) == 1:
+		req = daemon.Request{Op: "broker-has-key"}
 	case args[0] == "broker-put" && len(args) == 2:
 		b, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
 		if err != nil {
@@ -136,6 +139,10 @@ func ctl(args []string) int {
 	if !resp.OK {
 		fmt.Fprintf(os.Stderr, "sandboxd: %s\n", strings.TrimSpace(resp.Error))
 		return 1
+	}
+	if req.Op == "broker-has-key" {
+		fmt.Println(resp.Detail)
+		return 0
 	}
 	if req.Op == "broker-list" {
 		for _, r := range resp.Refs {

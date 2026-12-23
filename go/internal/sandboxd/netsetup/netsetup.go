@@ -3,7 +3,8 @@
 // plugin, run inside the gateway namespace so neither end is in the VM root namespace, S1) and one
 // NAT'd uplink to the VM root namespace. nftables in the gateway namespace accept from the link
 // only the gateway's listeners and resolver, drop and log the rest, forward nothing, and refuse
-// connections to blocked CIDRs on output (S5); the root namespace drops all input from uplinks.
+// connections to blocked CIDRs and to the uplinks on output (S5); the root namespace drops all
+// input from uplinks.
 //
 // Addresses repeat across sessions (every gateway namespace is separate): link n (0 is the agent,
 // then each dependency) is 10.200.n.0/30, the gateway 10.200.n.1 and the microVM 10.200.n.2. Each
@@ -251,6 +252,10 @@ func GatewayRules(s Session) string {
 	for _, r := range s.Resolvers {
 		fmt.Fprintf(&b, "\t\tip daddr %s meta l4proto { tcp, udp } th dport 53 accept\n", r)
 	}
+	// the uplinks, every session's and the VM's ends of them, are never a destination: another
+	// session's gateway (an allowed name may resolve to one) is refused here, and on record, not
+	// only by the VM's forward rule (RootRules)
+	fmt.Fprintf(&b, "\t\tip daddr %s counter log prefix %q reject\n", uplinkNet, logPrefix(s, "blocked"))
 	if strings.Contains(b.String(), "set blocked4") {
 		fmt.Fprintf(&b, "\t\tip daddr @blocked4 counter log prefix %q reject\n", logPrefix(s, "blocked"))
 	}
@@ -283,6 +288,24 @@ func ptpConfig(n int) string {
 	}
 	b, _ := json.Marshal(c)
 	return string(b)
+}
+
+// Down deletes uplink n's root-namespace end, which takes the gateway end with it. Deleting the
+// gateway namespace usually does that already, but not while anything holds the namespace open
+// (a process in it), and then the next session given index n could not make its uplink. An
+// interface already gone is not an error.
+func Down(ctx context.Context, r Runner, n int) error {
+	if n < 0 || n >= MaxUplinks {
+		return fmt.Errorf("netsetup: bad uplink index %d", n)
+	}
+	_, err := r.Run(ctx, "", "ip", "link", "del", RootIf(n))
+	if err == nil {
+		return nil
+	}
+	if _, lerr := r.Run(ctx, "", "ip", "-o", "link", "show", "dev", RootIf(n)); lerr != nil {
+		return nil // not there
+	}
+	return fmt.Errorf("netsetup: deleting %s: %w", RootIf(n), err)
 }
 
 // Up builds the session's network; its namespaces (GatewayNS and each link's) must exist.

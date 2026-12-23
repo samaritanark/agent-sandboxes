@@ -75,6 +75,8 @@ type Network interface {
 	// DirectIPs replaces the addresses on the agent's allowlist whose connections the session's
 	// gateway namespace redirects to the gateway (netsetup.DirectIPsScript; `sandbox allow`).
 	DirectIPs(ctx context.Context, gatewayNS string, ips []netip.Addr) error
+	// DownUplink deletes uplink n's interfaces, if any are left (netsetup.Down).
+	DownUplink(ctx context.Context, n int) error
 }
 
 // GatewayRunner runs a session's gateway process in its gateway namespace.
@@ -104,6 +106,8 @@ type GatewayRunner interface {
 // decrypted only by a short-lived helper, never by sandboxd itself.
 type Broker interface {
 	SetKey(key []byte) error
+	// HasKey is whether the host has pushed the store key since sandboxd started.
+	HasKey() bool
 	Put(ref string, sealed []byte) error
 	Delete(ref string) error
 	List() ([]string, error)
@@ -152,7 +156,7 @@ const (
 	KindContainer = "container"
 	KindNetNS     = "netns"
 	KindMasks     = "masks"      // the session's directory of empty mask files and directories
-	KindUplink    = "uplink"     // an uplink index (its interfaces go with the gateway namespace)
+	KindUplink    = "uplink"     // an uplink index (its interfaces, deleted at teardown)
 	KindGateway   = "gateway"    // the gateway process (its id in the resource's note)
 	KindReadable  = "readable"   // the session's directory of readable secrets, on a tmpfs
 	KindKubeCerts = "kube-certs" // tier 3 clusters' client certificates for the gateway, on a tmpfs
@@ -1002,7 +1006,11 @@ func (d *Daemon) finish(ctx context.Context, id string, w *ending) error {
 			}
 			switch r.Kind {
 			case KindUplink:
-				// its interfaces went with the gateway namespace; the index is free again
+				// its interfaces usually went with the gateway namespace, but not if anything holds
+				// that open: then they would keep the index from the next session that gets it
+				if n, aerr := strconv.Atoi(r.Name); aerr == nil {
+					err = d.Network.DownUplink(ctx, n)
+				}
 			case KindView:
 				err = d.dropView(id, r.Name)
 			case KindMasks:

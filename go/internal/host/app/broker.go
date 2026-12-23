@@ -71,6 +71,24 @@ func (a *app) warnBrokerKey(ep driver.SSHEndpoint) {
 	}
 }
 
+// ensureBrokerKey pushes the store key when sandboxd says it has none: sandboxd keeps it in memory,
+// so one that restarted (a crash, or root in the VM) refuses every launch with a binding until the
+// host pushes it again. An image without the question (older) or no answer leaves things as they
+// were: the launch then says what to do.
+func (a *app) ensureBrokerKey(ep driver.SSHEndpoint) {
+	if a.env.BrokerKey == nil {
+		return
+	}
+	var out, errb strings.Builder
+	rc, err := a.env.Transport.Run(a.ctx, ep, []string{SandboxdCommand, "ctl", "broker-has-key"}, strings.NewReader(""), &out, &errb, false)
+	if err != nil || rc != 0 || strings.TrimSpace(out.String()) != "no" {
+		return
+	}
+	if err := a.pushBrokerKey(ep); err != nil {
+		fmt.Fprintf(a.env.Stderr, "WARNING: could not give the credential broker its key: %v\n", err)
+	}
+}
+
 func (a *app) sandboxd(ep driver.SSHEndpoint, stdin io.Reader, args ...string) error {
 	var errb strings.Builder
 	rc, err := a.env.Transport.Run(a.ctx, ep, append([]string{SandboxdCommand, "ctl"}, args...), stdin, io.Discard, &errb, false)
