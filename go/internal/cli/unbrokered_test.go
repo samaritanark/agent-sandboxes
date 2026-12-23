@@ -56,6 +56,13 @@ func TestLaunchUnbrokered(t *testing.T) {
 		if mount == nil || mount.Source != sessionspec.AgentHomePath(c.agent, 1) || mount.Target != c.target || mount.ReadOnly {
 			t.Errorf("%s: mount %+v", c.agent, mount)
 		}
+		device := false // grok signs in with a code: its browser sign-in cannot finish in a session
+		for _, v := range sp.Env {
+			device = device || v == sessionspec.EnvVar{Name: "GROK_LOGIN_DEVICE_FLOW", Value: "1"}
+		}
+		if device != (c.agent == "grok") {
+			t.Errorf("%s: environment %+v", c.agent, sp.Env)
+		}
 		if len(sp.Bindings) != 0 {
 			t.Errorf("%s: bindings %+v", c.agent, sp.Bindings)
 		}

@@ -106,8 +106,8 @@ sandbox onboard --agent copilot      # nothing to paste; grok copies ~/.grok/con
 sandbox run --agent copilot
 ```
 
-In the first session, sign in when the agent asks (Copilot: `/login`; Grok:
-`grok login --device-auth`): open the link it shows and enter the code. The
+In the first session, sign in when the agent asks (Copilot: `/login`; Grok
+asks at its first screen): open the link it shows and check or enter the code. The
 login is kept in the sandbox VM, in the agent's home for that tier
 (`/var/lib/sandbox/agent-home/<agent>/tier<N>`, mounted at `~/.copilot` or
 `~/.grok`), so later sessions of that agent at that tier are signed in. Each tier

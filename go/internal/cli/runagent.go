@@ -223,6 +223,7 @@ type agentHome struct {
 	login     string
 	staged    []string
 	generated map[string]string // seed files for a new home, when the operator staged none
+	env       []sessionspec.EnvVar
 }
 
 // copilotConfig is a new Copilot home's config.json: /workspace trusted (the session is the
@@ -240,7 +241,11 @@ const copilotConfig = `// User settings belong in settings.json.
 var unbrokered = map[string]agentHome{
 	"copilot": {dir: AgentHome + "/.copilot", account: "GitHub", login: "sign in when Copilot asks (or with /login): a device login",
 		generated: map[string]string{"config.json": copilotConfig}},
-	"grok": {dir: AgentHome + "/.grok", account: "xAI", login: "sign in when Grok asks (grok login --device-auth): a device login", staged: []string{"config.toml"}},
+	"grok": {dir: AgentHome + "/.grok", account: "xAI", login: "sign in when Grok asks: a device login", staged: []string{"config.toml"},
+		// Grok asks a host off the allowlist which sign-in to use, and without an answer takes the
+		// browser one: a link too long to copy whole from a terminal, back to a loopback port that
+		// only the session has. This makes it show a short link and a code (checked with 0.2.93).
+		env: []sessionspec.EnvVar{{Name: "GROK_LOGIN_DEVICE_FLOW", Value: "1"}}},
 }
 
 // setUpAgentHome mounts an unbrokered agent's home (sessionspec.AgentHome), warns that the agent
@@ -270,6 +275,7 @@ func (c *cmdCtx) setUpAgentHome(spec *sessionspec.Spec, s LaunchSpec, rec Sessio
 		c.warn("%s", w)
 	}
 	spec.Mounts = append(spec.Mounts, sessionspec.Mount{Kind: sessionspec.AgentHome, Source: sessionspec.AgentHomePath(s.Agent, spec.Tier), Target: h.dir})
+	spec.Env = append(spec.Env, h.env...)
 	msg := fmt.Sprintf("%s's %s login cannot be brokered: the agent holds it, in its home in the sandbox VM (kept for tier %d sessions of %s), and can use it from any host this session's allowlist allows.",
 		s.Agent, h.account, spec.Tier, s.Agent)
 	c.warn("%s", msg)

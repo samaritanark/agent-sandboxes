@@ -1803,6 +1803,7 @@ m(UB, '\tc.warn("%s", msg)\n\tif isDir', '\tif isDir', "TestLaunchUnbrokered")
 m(UB, '\t\tc.warn("%s", w)\n', '', "TestLaunchUnbrokered")
 m(UB, '\t\t\tseed[name] = b\n', '', "TestLaunchUnbrokered")
 m(UB, '\tif c.env.Launch.PrepareAgentHome == nil {', '\tif false {', "TestLaunchUnbrokered")
+m(UB, '\tspec.Env = append(spec.Env, h.env...)\n', '', "TestLaunchUnbrokered")
 m("internal/host/app/onboard.go", '\t\tcase grokCredKey.Match(b):', '\t\tcase false:', "TestOnboardClaude")
 
 # vet signing split between the VM and the host (D-20)
