@@ -6,7 +6,7 @@ DefaultDependencies=no
 # differs between hypervisors, so nothing waits on a device that may never appear.
 Wants=systemd-udev-trigger.service
 After=systemd-udev-trigger.service systemd-remount-fs.service
-Before=local-fs.target containerd.service sandboxd.service buildkit.service sandbox-seed.service
+Before=local-fs.target containerd.service sandboxd.service buildkit.service sandbox-seed.service systemd-journal-flush.service
 Conflicts=shutdown.target
 
 [Service]

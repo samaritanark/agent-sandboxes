@@ -130,8 +130,8 @@ func TestCreate(t *testing.T) {
 	if st, _ := os.Stat(d.dir()); st.Mode().Perm() != 0o700 {
 		t.Errorf("VM directory mode %v", st.Mode())
 	}
-	// the system disk is the image grown to systemDiskGiB; the state disk is the resources' disk
-	if st, _ := os.Stat(filepath.Join(d.dir(), diskFile)); st.Size() != systemDiskGiB<<30 {
+	// the system disk is the image as it is; the state disk is the resources' disk
+	if st, _ := os.Stat(filepath.Join(d.dir(), diskFile)); st.Size() != 4<<20 {
 		t.Errorf("system disk size %d", st.Size())
 	}
 	if st, err := os.Stat(filepath.Join(d.dir(), stateFile)); err != nil || st.Size() != int64(res.DiskGiB)<<30 || st.Mode().Perm() != 0o600 {
@@ -150,7 +150,7 @@ func TestCreate(t *testing.T) {
 
 	argv := strings.Join(d.hv.command(d, spec), " ")
 	for _, want := range []string{"/usr/local/bin/vfkit ", "--cpus 4 ", "--memory 8192 ", "virtio-net,fd=3,mac=" + spec.MAC,
-		"virtio-blk,path=" + filepath.Join(d.dir(), diskFile) + " --device virtio-blk,path=" + filepath.Join(d.dir(), stateFile), "--nested", "efi,variable-store="} {
+		"virtio-blk,path=" + filepath.Join(d.dir(), diskFile) + ",readonly --device virtio-blk,path=" + filepath.Join(d.dir(), stateFile), "--nested", "efi,variable-store="} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("vfkit command lacks %q: %s", want, argv)
 		}
@@ -233,7 +233,7 @@ func TestQemuCommand(t *testing.T) {
 			"-netdev dgram,id=n0,local.type=fd,local.str=3", "virtio-net-pci,netdev=n0,mac=02:00:00:00:00:01",
 			"readonly=on,file=/fw/CODE.fd",
 			// the state disk comes second: the guest's /dev/vdb, before the seed disk
-			"file=" + filepath.Join(state, "qemu", diskFile) + " -drive if=virtio,format=raw,discard=unmap,file=" + filepath.Join(state, "qemu", stateFile) + " -drive if=virtio,format=raw,readonly=on,file=" + filepath.Join(state, "qemu", seedDisk),
+			"-drive if=virtio,format=raw,readonly=on,file=" + filepath.Join(state, "qemu", diskFile) + " -drive if=virtio,format=raw,discard=unmap,file=" + filepath.Join(state, "qemu", stateFile) + " -drive if=virtio,format=raw,readonly=on,file=" + filepath.Join(state, "qemu", seedDisk),
 			"readonly=on,file=" + filepath.Join(state, "qemu", seedDisk), "-qmp unix:"} {
 			if !strings.Contains(argv, want) {
 				t.Errorf("%s: no %q in %s", arch, want, argv)
@@ -307,7 +307,7 @@ func TestReplaceSystemDisk(t *testing.T) {
 	if h := head(filepath.Join(dir, diskFile)); !strings.HasSuffix(h, "NEWIMAGE") {
 		t.Errorf("system disk %q", h)
 	}
-	if st, _ := os.Stat(filepath.Join(dir, diskFile)); st.Size() != systemDiskGiB<<30 {
+	if st, _ := os.Stat(filepath.Join(dir, diskFile)); st.Size() != 4<<20 {
 		t.Errorf("system disk size %d", st.Size())
 	}
 	b := make([]byte, 5)
@@ -326,5 +326,43 @@ func TestReplaceSystemDisk(t *testing.T) {
 	os.Remove(filepath.Join(dir, stateFile))
 	if err := d.ReplaceSystemDisk(ctx, driver.ImageRef{Path: newImg}); err == nil || !strings.Contains(err.Error(), "reinstall it once") {
 		t.Errorf("no state disk: %v", err)
+	}
+}
+
+// TestFreshVars (P-22): the EFI variables, which the guest can write, are new at each start: qemu's
+// from the template of the VM's own firmware, vfkit's by removing the store it then makes.
+func TestFreshVars(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, efiVars)
+	plant := func() { os.WriteFile(store, []byte("BOOT=evil"), 0o600) }
+	plant()
+	for i := 0; i < 2; i++ { // the second time there is none
+		if err := (vfkit{}).freshVars(dir, vmSpec{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(store); !os.IsNotExist(err) {
+			t.Errorf("vfkit's store is still there: %v", err)
+		}
+	}
+
+	old := firmwarePairs["test"]
+	defer func() { firmwarePairs["test"] = old }()
+	tmp, _ := filepath.EvalSymlinks(t.TempDir())
+	os.Chmod(tmp, 0o700)
+	for n, b := range map[string]string{"A.vars": "VARS-A", "B.vars": "VARS-B"} {
+		os.WriteFile(filepath.Join(tmp, n), []byte(b), 0o600)
+	}
+	firmwarePairs["test"] = [][2]string{{"/fw/A", filepath.Join(tmp, "A.vars")}, {"/fw/B", filepath.Join(tmp, "B.vars")}}
+	q := qemu{goarch: "test"}
+	plant()
+	if err := q.freshVars(dir, vmSpec{Firmware: "/fw/B"}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(store)
+	if b, _ := os.ReadFile(store); string(b) != "VARS-B" || st.Mode().Perm() != 0o600 {
+		t.Errorf("qemu's store %q %v", b, st.Mode())
+	}
+	if err := q.freshVars(dir, vmSpec{Firmware: "/fw/C"}); err == nil {
+		t.Error("an unknown firmware's variables were accepted")
 	}
 }

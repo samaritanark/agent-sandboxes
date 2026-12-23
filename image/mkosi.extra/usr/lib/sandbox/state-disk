@@ -2,8 +2,8 @@
 # The sandbox VM's state disk (design 10). The VM's driver attaches it as a disk of its own;
 # everything that must outlive the system disk lives on it: the sessions, workspace copies, agent
 # homes and history, the broker store, and the logs (/var/lib/sandbox); sandboxd's journal and CA
-# (/var/lib/sandboxd); and the agent images and build cache (/var/lib/containerd,
-# /var/lib/buildkit). `sandbox upgrade` swaps the system disk and keeps this one. On its first use
+# (/var/lib/sandboxd); the agent images and build cache (/var/lib/containerd, /var/lib/buildkit);
+# and the VM's own log (/var/log/journal). `sandbox upgrade` swaps the system disk and keeps this one. On its first use
 # it is formatted, and whatever the image had in those directories is copied onto it.
 #
 # The disk is found by what it is, not by its device name, which differs between hypervisors
@@ -16,7 +16,12 @@ state=/var/lib/sandbox-state
 min=1073741824
 # the disks may still be appearing this early in boot
 udevadm settle --timeout=30 || true
-root=$(findmnt -n -o SOURCE /)
+# under a read-only system disk / is an overlay, and systemd names the disk below it here
+if [ -e /run/systemd/volatile-root ]; then
+	root=$(readlink -f /run/systemd/volatile-root)
+else
+	root=$(findmnt -n -o SOURCE /)
+fi
 rootdisk=$(lsblk -n -o PKNAME "$root" 2>/dev/null | head -n 1)
 [ -n "$rootdisk" ] || rootdisk=$(basename "$root")
 
@@ -53,12 +58,13 @@ esac
 mkdir -p "$state"
 mountpoint -q "$state" || mount -o noatime,nodev,nosuid "$dev" "$state"
 chmod 0711 "$state"
-for d in sandbox sandboxd containerd buildkit; do
-	mkdir -p "/var/lib/$d"
+for p in lib/sandbox lib/sandboxd lib/containerd lib/buildkit log/journal; do
+	d=${p#*/}
+	mkdir -p "/var/$p"
 	if [ ! -e "$state/.$d-initialised" ]; then
 		mkdir -p "$state/$d"
-		cp -a "/var/lib/$d/." "$state/$d/"
+		cp -a "/var/$p/." "$state/$d/"
 		touch "$state/.$d-initialised"
 	fi
-	mountpoint -q "/var/lib/$d" || mount --bind "$state/$d" "/var/lib/$d"
+	mountpoint -q "/var/$p" || mount --bind "$state/$d" "/var/$p"
 done

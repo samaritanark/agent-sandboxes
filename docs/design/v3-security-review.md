@@ -159,9 +159,9 @@ before the merge: do it, or record in the design's decision log that the release
    runs `git config` and other read-only queries there, to learn which files your own git would run
    (`host/syncgate/repoconfig.go`). The configuration it reads is yours: changes to it from the VM are
    held for review.
-7. **A read-only system disk that is verified at boot** (§5.2.5, row P-22) is not built. The image's
-   signature is checked when it is downloaded; after that the VM's system disk is an ordinary writable
-   one.
+7. **The system disk is not verified at boot.** The image's signature is checked when it is
+   downloaded. After that the host attaches the disk read-only, so nothing in the VM can change it
+   (§5.2.5, D-36, row P-22). Under the Lima driver and on Windows it is attached writable.
 
 The checklist lists the smaller differences, such as transcript capture (P-19) and the account check when
 a login is renewed (N-17).

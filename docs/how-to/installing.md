@@ -68,7 +68,7 @@ Options:
 | `--vm-cpus <n>` | VM CPUs |
 | `--vm-memory <GiB>` | VM memory (at least 8). A session's agent gets up to 6 GiB; on an 8 GiB VM it gets about 5.25 GiB, and dependencies need more room |
 | `--vm-disk <GiB>` | VM state disk |
-| `--driver <name>` | `vfkit` (macOS) or `qemu` (Linux), the defaults; or `lima` |
+| `--driver <name>` | `vfkit` (macOS) or `qemu` (Linux), the defaults; or `lima`, which [protects less](../explanation/security-model.md#the-vms-disks) |
 | `--vfkit`, `--qemu`, `--limactl <path>` | The binary to use (default: on PATH) |
 | `--skip-v2-migration` | Leave a v2 install for `sandbox migrate` |
 

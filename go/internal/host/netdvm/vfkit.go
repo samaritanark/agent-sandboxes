@@ -50,6 +50,14 @@ func (vfkit) checkVersion(out string) error {
 // prepare: vfkit creates its EFI variable store itself.
 func (vfkit) prepare(string, *vmSpec) error { return nil }
 
+// freshVars: with no store, vfkit makes an empty one ("create").
+func (vfkit) freshVars(dir string, _ vmSpec) error {
+	if err := os.Remove(filepath.Join(dir, efiVars)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // seed: vfkit builds the NoCloud ISO from the two files at each start (in TMPDIR, see env).
 func (vfkit) seed(dir string, user, meta []byte) error {
 	for name, b := range map[string][]byte{userData: user, metaData: meta} {
@@ -65,7 +73,7 @@ func (vfkit) command(d *Driver, s vmSpec) []string {
 	args := []string{d.Tool,
 		"--cpus", fmt.Sprint(s.CPUs), "--memory", fmt.Sprint(s.MemoryMiB),
 		"--bootloader", "efi,variable-store=" + filepath.Join(dir, efiVars) + ",create",
-		"--device", "virtio-blk,path=" + filepath.Join(dir, diskFile),
+		"--device", "virtio-blk,path=" + filepath.Join(dir, diskFile) + ",readonly", // design 5.2.5
 		"--device", "virtio-blk,path=" + filepath.Join(dir, stateFile),
 		"--device", "virtio-net,fd=3,mac=" + s.MAC,
 		"--device", "virtio-rng",

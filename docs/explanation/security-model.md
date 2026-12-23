@@ -170,6 +170,18 @@ A session also ends when it can no longer be recorded: its audit log reached its
 size cap or cannot be written. When the VM's disk is almost full, every session
 ends, using space held in reserve for recording it.
 
+## The VM's disks
+
+The VM has two disks. Your machine attaches the system disk, which is the signed
+image, read-only: nothing in the VM can write to it, not even root. The running
+system keeps its changes in memory, so every start begins from the image again.
+What has to last is on the state disk: workspace copies, agent images, history,
+the credential store, and logs. An attacker who got root in the VM could still
+change those.
+
+With `--driver lima`, and on Windows, the system disk is attached writable, so
+there a change by root in the VM lasts until the next upgrade.
+
 ## Accepted risks
 
 - **Copilot and Grok hold their own logins** (OQ-01). Their GitHub and xAI

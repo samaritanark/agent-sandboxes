@@ -38,7 +38,7 @@ const keyRecord = "ssh_host_key.pub"
 // The VM directory's files (the directory is ~/.sandbox/vm/<kind>).
 const (
 	vmConfig  = "vm.json"       // written last by Create: its presence means the VM exists
-	diskFile  = "disk.raw"      // the system disk: the image
+	diskFile  = "disk.raw"      // the system disk: the image, attached read-only (design 5.2.5)
 	stateFile = "state.raw"     // the state disk, which upgrade keeps (the guest's /dev/vdb)
 	prevDisk  = "disk.raw.prev" // the system disk before the last upgrade, for rolling back
 	efiVars   = "efivars"
@@ -62,10 +62,13 @@ type vmSpec struct {
 
 // hypervisor is what differs between vfkit and qemu.
 type hypervisor interface {
-	kind() string                             // the driver's name and VM directory
-	defaultTool() string                      // the binary looked up on PATH
-	checkVersion(versionOutput string) error  // `tool --version`
-	prepare(dir string, spec *vmSpec) error   // at Create: firmware, variables
+	kind() string                            // the driver's name and VM directory
+	defaultTool() string                     // the binary looked up on PATH
+	checkVersion(versionOutput string) error // `tool --version`
+	prepare(dir string, spec *vmSpec) error  // at Create: firmware, variables
+	// freshVars replaces the VM's EFI variables with new ones, before each start: the guest can
+	// write them, and nothing it writes outside the state disk may outlast a restart (5.2.5).
+	freshVars(dir string, s vmSpec) error
 	seed(dir string, user, meta []byte) error // at Create: deliver the NoCloud seed
 	command(d *Driver, s vmSpec) []string     // argv; the link is fd 3, netd's lock fd 4
 	env(dir string) []string                  // extra environment for the hypervisor
@@ -226,21 +229,6 @@ func isRawGPT(p string) (bool, error) {
 	return string(head[512:520]) == "EFI PART", nil
 }
 
-// systemDiskGiB is the system disk's size: the image grows its root partition to fill it on first
-// boot (cloud-init growpart); the state lives on the state disk.
-const systemDiskGiB = 8
-
-func growSystemDisk(disk string) error {
-	st, err := os.Stat(disk)
-	if err != nil {
-		return err
-	}
-	if want := int64(systemDiskGiB) << 30; st.Size() < want {
-		return os.Truncate(disk, want)
-	}
-	return nil
-}
-
 // copySparse copies src to dst, skipping runs of zeros so the copy stays as sparse as the image.
 func copySparse(dst, src string) error {
 	in, err := os.Open(src)
@@ -361,9 +349,6 @@ func (d *Driver) Create(ctx context.Context, img driver.ImageRef, res driver.Res
 	if err := copySparse(disk, img.Path); err != nil {
 		return fmt.Errorf("copying the image: %w", err)
 	}
-	if err := growSystemDisk(disk); err != nil {
-		return err
-	}
 	// the state disk: everything sandbox upgrade keeps (the image formats it on first boot)
 	st, err := os.OpenFile(filepath.Join(dir, stateFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -428,10 +413,6 @@ func (d *Driver) ReplaceSystemDisk(ctx context.Context, img driver.ImageRef) err
 	if err := copySparse(next, img.Path); err != nil {
 		os.Remove(next)
 		return fmt.Errorf("copying the image: %w", err)
-	}
-	if err := growSystemDisk(next); err != nil {
-		os.Remove(next)
-		return err
 	}
 	if err := os.Rename(filepath.Join(dir, diskFile), filepath.Join(dir, prevDisk)); err != nil {
 		os.Remove(next)

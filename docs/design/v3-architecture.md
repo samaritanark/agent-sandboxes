@@ -548,13 +548,19 @@ runtime** (D-04).
   pinned key reaches root.
 - Inbound: SSH from the host only. The VM MUST NOT be reachable from the LAN.
 - Outbound: NAT through the host for the gateways' upstream connections.
-- Two disks: a **system disk** (the signed image), mounted read-only with
-  dm-verity so an offline modification fails verification at boot, and a
-  persistent **state disk** at `/var/lib/sandbox` for everything that changes.
-  This gives distribution and boot integrity. It is **not** runtime integrity
-  against VM root, which can change anything in memory; that is covered by §4,
-  not by the image. Upgrades swap the system disk and keep the previous one for
-  rollback (§10).
+- Two disks: a **system disk** (the signed image), which the host attaches
+  **read-only** (D-36), and a persistent **state disk** for everything that
+  must last: `/var/lib/sandbox`, `sandboxd`'s journal, containerd's and
+  buildkit's stores, and the VM's log. The hypervisor refuses writes to the
+  system disk, so not even VM root can change it. The VM runs on an overlay
+  whose upper layer is memory, and the host replaces the VM's EFI variables at
+  each start, so changes to the system end with the VM's run. This is **not**
+  runtime integrity against VM root, which can change anything in memory and on
+  the state disk (agent images included); that is covered by §4. An image
+  changed on the host is not detected at boot: that takes a compromised host,
+  which §4 excludes. Exceptions: the Lima driver has no state disk, and Hyper-V
+  is not done yet; both attach the system disk writable. Upgrades swap the
+  system disk and keep the previous one for rollback (§10).
 
 #### 5.2.6 Host reach (decision D-15)
 
@@ -1892,7 +1898,7 @@ implementations until the bash is deleted (S8, D-34).
 | P-19 | Audit: session record, overrides, network record, transcript | `lib/audit.sh`, Hubble | Same + gateway log + `sandboxd` transcript capture | `test-audit` (keep) + gateway-log and transcript-on-eviction tests (new) | No network-record test |
 | P-20 | Memory not overcommitted; concurrency ceiling | ResourceQuota | `sandboxd` budget incl. Kata overhead | `test-resource-budget` (new) | None (`test-vm-sizing` tests Lima sizing) |
 | P-21 | Teardown on disconnect | CLI traps | `sandboxd` attach-drop teardown | `test-supervisor-teardown` (new): includes signal during launch | Mocked |
-| P-22 | Integrity of root-run binaries | `_safe_root_binary` | Signed immutable system disk + verification | Image-signature verification test (new) | `_safe_root_binary` has no test |
+| P-22 | Integrity of root-run binaries | `_safe_root_binary` | Image signature checked at download; system disk attached read-only by the host (D-36) | Image-signature verification test (new); VM root writes to the system disk and plants an EFI variable, and neither is there after a restart | `_safe_root_binary` has no test |
 | P-23 | Concurrent sessions sharing one working tree | Shared hostPath (Linux only) | Shared VM copy, coherent mounts | `test-concurrent-shared-tree` (new) | None |
 
 ### 7.2 New protections (also required for v3.0.0)
@@ -2589,6 +2595,7 @@ Each step leaves the tree releasable or gated behind a flag.
 | D-33 | The L7 baseline is protocol rules on every intercepted destination | A domain-keyed baseline leaves operator-added git hosts and registries with brokered credentials unprotected | Domain-keyed baseline (rev. 3) |
 | D-34 | **Port the bash policy layer to Go for v3.0.0**: one language, one module, several binaries, trust boundaries kept. The v2 bash stays in the tree as a frozen test oracle until release, and each module is differential-tested before its bash is deleted (S8) | Two languages double the maintenance surface, let the sync gate, the host rule tables, and the policy layer drift apart, and put the fail-closed gates (secret gate, vetting, blocked destinations) in the language least suited to them. The team's Go experience has grown, and Go suits staged, AI-assisted implementation. The release is not time-boxed, so the port can be validated first | Keep bash for v3.0.0 and port later (rev. 3, D-17); port after release (rejected by the owner, to avoid carrying two languages into the first v3 release) |
 | D-35 | **Agent harness updates are operator-driven and out-of-session**: a tested baseline ships in the image; `sandbox agent update` fetches a newer harness in a short-lived updater microVM, validates it, and mounts it read-only into later sessions | Harness releases are frequent. Rebuilding images per release (v2) and CI-built image releases per harness bump (a daily cadence) are both heavy. Running the vendor upgrade inside a session would create a persistence channel for a trojaned harness and widen every session's allowlist. Every supported harness documents an install path, but only some document an integrity source (Appendix D), so integrity levels and an overlay kill-switch are part of the design | Rebuild per harness change (v2); separate signed agent images built by CI on every harness bump; in-session `<agent> upgrade` with a persisted install |
+| D-36 | **The host attaches the system disk read-only; dm-verity is dropped for v3.0.0** (owner, 2026-12-23) | dm-verity needs a root hash the attacker cannot change. Ours would sit on the same disk, so VM root could replace both, unless Secure Boot with our own keys or a check by the host anchored it. The hypervisor refusing writes stops the same attack, a change by VM root that outlasts a restart, with no key to manage | dm-verity with the hash in the boot image (no anchor); dm-verity with Secure Boot (per-hypervisor key enrolment; may be added later) |
 
 ---
 

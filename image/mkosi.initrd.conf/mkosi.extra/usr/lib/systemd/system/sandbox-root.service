@@ -1,0 +1,16 @@
+[Unit]
+Description=Keep changes to a read-only system disk in memory (design 5.2.5)
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=sysroot.mount
+Before=initrd-root-fs.target shutdown.target
+RequiresMountsFor=/sysroot
+AssertPathExists=/etc/initrd-release
+# A VM whose layer cannot be made does not go on to start.
+OnFailure=emergency.target
+OnFailureJobMode=replace-irreversibly
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/sandbox/root-layer

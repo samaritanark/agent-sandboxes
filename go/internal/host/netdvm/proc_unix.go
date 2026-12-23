@@ -222,6 +222,9 @@ func NetdMain(args []string) int {
 				f.Chmod(0o600)
 				f.Close()
 			}
+			if err := d.hv.freshVars(dir, spec); err != nil {
+				return nil, fmt.Errorf("the VM's EFI variables: %w", err)
+			}
 			c := exec.Command(argv[0], argv[1:]...)
 			c.ExtraFiles = []*os.File{link, lock} // fd 3, fd 4
 			c.Env = append(os.Environ(), d.hv.env(dir)...)

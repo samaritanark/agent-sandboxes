@@ -1845,7 +1845,7 @@ m(UP, '\t\t\treturn na < nb', '\t\t\treturn ta[i] < tb[i]', R_UP)
 ND2 = "internal/host/netdvm/driver.go"
 R_ND2 = "TestReplaceSystemDisk|TestCreate|TestQemuCommand"
 m(ND2, '\tif _, err := os.Stat(filepath.Join(dir, stateFile)); err != nil {\n\t\treturn errors.New("this sandbox VM keeps', '\tif false {\n\t\treturn errors.New("this sandbox VM keeps', R_ND2, pkg="host/netdvm")
-m(ND2, '\tif err := growSystemDisk(next); err != nil {', '\tif err := error(nil); err != nil {', R_ND2, pkg="host/netdvm")
+m("internal/host/netdvm/vfkit.go", 'filepath.Join(dir, diskFile) + ",readonly"', 'filepath.Join(dir, diskFile)', "TestCreate", pkg="host/netdvm")
 m(ND2, '\terr = st.Truncate(int64(res.DiskGiB) << 30)', '\terr = st.Truncate(1 << 20)', R_ND2, pkg="host/netdvm")
 m("internal/host/netdvm/vfkit.go", '\t\t"--device", "virtio-blk,path=" + filepath.Join(dir, stateFile),\n', '', R_ND2, pkg="host/netdvm")
 m("internal/host/netdvm/qemu.go", '\t\t"-drive", "if=virtio,format=raw,discard=unmap,file=" + filepath.Join(dir, stateFile), // the guest\'s /dev/vdb\n', '', R_ND2, pkg="host/netdvm")
@@ -2377,3 +2377,8 @@ m("internal/cli/rungit.go", 'strings.NewReplacer(`\\`, `\\\\`, `"`, `\\"`).Repla
 m("internal/cli/rungit.go", 'config += fmt.Sprintf("[includeIf %s]', '_ = fmt.Sprintf("[includeIf %s]', "TestLaunchGitIdentity")
 m("internal/cli/rungit.go", 'Name: "GIT_CONFIG_SYSTEM"', 'Name: "GIT_CONFIG_GLOBAL"', "TestLaunchGitIdentity")
 m("internal/sandboxd/daemon/daemon.go", '\t\t\t\tos.RemoveAll(filepath.Join(d.SessionRoot, id, GitDir))  // and git identity\n', '', "TestSessionFilesRemoved", pkg="sandboxd/daemon")
+
+# the read-only system disk (design 5.2.5, P-22)
+m("internal/host/netdvm/qemu.go", 'readonly=on,file=" + filepath.Join(dir, diskFile)', 'discard=unmap,file=" + filepath.Join(dir, diskFile)', "TestQemuCommand", pkg="host/netdvm")
+m("internal/host/netdvm/qemu.go", 'if p[0] != spec.Firmware {', 'if false {', "TestFreshVars", pkg="host/netdvm")
+m("internal/host/netdvm/vfkit.go", 'if err := os.Remove(filepath.Join(dir, efiVars)); err != nil', 'if err := error(nil); err != nil', "TestFreshVars", pkg="host/netdvm")

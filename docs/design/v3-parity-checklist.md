@@ -54,10 +54,10 @@ commit `ae9717e` and image 3.0.0-dev.42, from the tests in the tree and the runs
 | P-16 Credentials end with the session | Part | Part | `TestInfraCredentialsEndWithSession`, `TestReap`, `TestReconcile`; live after a stop and after a lost terminal | after running out of memory, and after the host program is killed; replaying a placeholder once its session ended |
 | P-17 No host credentials or helpers in the session | Part | Part | the files sent to the VM are a fixed list (`TestBuildAndReceive`), with no SSH agent, credential helper, or cloud login on it; the session gets only your git name and email, not `~/.gitconfig` (`TestGitIdentityEnv`, `TestLaunchGitIdentity`, and live on dev.43) | no check inside a session |
 | P-18 Overlays only tighten | Yes | Yes | links, profiles, and configuration compared with v2's bash in CI; `TestL7Rules`, `TestSyncOverlayExecVectors` | |
-| P-19 Audit | Part | Part | `TestAudit`, `TestAuditFailureEndsSession`, `TestPull`; live: events and connections reached the host | v3 does not capture the agent's transcript, which the row asks for ([audit logs](../reference/audit-logs.md)); Linux: no recorded check |
-| P-20 Memory not overcommitted | Part | Part | `TestAdmit`, `TestAdmitBoundary`, `TestBudgetRefusal` | a launch refused for memory in a real VM |
+| P-19 Audit | Part | Part | `TestAudit`, `TestAuditFailureEndsSession`, `TestPull`; live: events and connections reached the host | a lookup of a name that is not allowed is refused but recorded nowhere, and `sandbox flows` leaves out the `link_drop` records (found 2026-12-23); v3 does not capture the agent's transcript, which the row asks for ([audit logs](../reference/audit-logs.md)); Linux: no recorded check |
+| P-20 Memory not overcommitted | Yes | Part | `TestAdmit`, `TestAdmitBoundary`, `TestBudgetRefusal`; live on dev.45 (macOS): a second session that did not fit was refused with the reason, and the first ran on | Linux: a launch refused for memory in a real VM |
 | P-21 Teardown on disconnect | Yes | Part | `TestAttachClientGone`, `TestReap`, `TestLaunchInterruptedEnds`; live: ended after exactly the 120 s grace | Linux: no recorded check |
-| P-22 Integrity of what runs as root | Part | Part | `TestVerify`, `TestReleaseIdentity`, `TestFetchRefuses`; the rehearsal's signatures were checked | the signature is checked when the image is downloaded. The design's read-only system disk, verified at boot (dm-verity, §5.2.5), is not built: the disk is ordinary ext4, mounted writable. No download from a real release has happened yet |
+| P-22 Integrity of what runs as root | Part | Part | `TestVerify`, `TestReleaseIdentity`, `TestFetchRefuses`; the rehearsal's signatures were checked. `TestCreate`, `TestQemuCommand`, `TestFreshVars`: the host attaches the system disk read-only and replaces the EFI variables at each start. Live on dev.44 (vfkit), as VM root: writes to the disk refused, its hash unchanged, and a planted file and EFI variable gone after a restart | no download from a real release has happened yet; Linux: the read-only disk has not been booted under qemu. The image is not verified at boot ([D-36](v3-architecture.md#14-decision-log)), and the Lima driver and Windows attach the disk writable |
 | P-23 Two sessions on one checkout | Part | Part | `TestSharedTrees`, `TestLaunchSharedTree`; measured in [S1](spikes/S1.md) | no run through `sandbox run`; on Linux, microVMs hung in S1's test and the cause is not known |
 
 ## Protections new in v3
@@ -108,7 +108,7 @@ What P-25 still needs:
 
 | | Yes | Part | No | Differs |
 |---|---|---|---|---|
-| macOS | 21 | 24 | 2 | 3 |
+| macOS | 22 | 23 | 2 | 3 |
 | Linux | 11 | 34 | 2 | 3 |
 
 ## Closing the gaps
@@ -121,7 +121,7 @@ the image version and result into the table above.
 | Do this | Expect | Rows |
 |---|---|---|
 | In a session: `id -u; uname -r; grep -E 'CapEff\|NoNewPrivs\|Seccomp:' /proc/self/status` | `1000`; under Kata, a kernel other than the VM's; `0000000000000000`, `1`, `2` | P-01, P-02 |
-| In a session: `curl -m 5 http://1.1.1.1`, `curl -m 5 https://example.com`, and in bash `echo x > /dev/udp/1.1.1.1/9999` | the first two fail; the third prints nothing. `sandbox flows <ID>` on the host lists the refusals | P-03, P-04, P-05, P-19 |
+| In a session: `curl -m 5 http://1.1.1.1`, `curl -m 5 https://example.com`, and in bash `echo x > /dev/udp/1.1.1.1/9999` | the first two fail; the third prints nothing. On the host, `~/.sandbox/logs/<ID>/events.jsonl` has a `link_drop` record for each direct address. `example.com` is in no log yet (see P-19) | P-03, P-04, P-05, P-19 |
 | In a session: `ls -a ~/.ssh ~/.aws ~/.kube; echo "$SSH_AUTH_SOCK"; git config --list --show-origin` | no keys or cloud logins (at tier 3, `~/.kube` holds placeholders only); of your git settings, only your name and email | P-17 |
 | In a tier 2 session: create `.env` in a new directory, and edit `.git/config` | neither change reaches your checkout; `sandbox sync review` lists them | P-12, P-13 |
 | Close the terminal window of a session without keep-alive | within about two minutes `sandbox list` no longer shows it as active | P-16, P-21 |
@@ -141,9 +141,8 @@ a write (N-11); the two address cases (P-07); a credential sweep (N-04).
 
 For each: do it before the release, or record in the design's decision log that v3.0.0 goes without it.
 
-1. The read-only, verified system disk (P-22).
-2. The account check when a login is renewed (N-17).
-3. Transcript capture (P-19).
-4. `sandbox agent update` (N-25) and `--worktree` (P-25).
-5. Published memory and speed targets (P-24).
-6. New wording for N-09, N-21, and N-22, which describe something v3 does another way or does not have.
+1. The account check when a login is renewed (N-17).
+2. Transcript capture (P-19).
+3. `sandbox agent update` (N-25) and `--worktree` (P-25).
+4. Published memory and speed targets (P-24).
+5. New wording for N-09, N-21, and N-22, which describe something v3 does another way or does not have.

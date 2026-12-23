@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -104,24 +103,33 @@ func (q qemu) prepare(dir string, spec *vmSpec) error {
 			return err
 		}
 	}
-	in, err := os.Open(fw[1])
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(filepath.Join(dir, efiVars), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
 	spec.Firmware = fw[0]
-	return nil
+	return q.freshVars(dir, *spec)
+}
+
+// freshVars copies the variable-store template that belongs to the VM's firmware over its store.
+func (q qemu) freshVars(dir string, spec vmSpec) error {
+	for _, p := range firmwarePairs[q.goarch] {
+		if p[0] != spec.Firmware {
+			continue
+		}
+		if err := hostbin.VerifyFile("qemu firmware", p[1], os.Getuid()); err != nil {
+			return err
+		}
+		return copyVars(filepath.Join(dir, efiVars), p[1])
+	}
+	return fmt.Errorf("no EFI variable template is known for the firmware %s", spec.Firmware)
+}
+
+func copyVars(dst, template string) error {
+	b, err := os.ReadFile(template)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(dst+".new", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(dst+".new", dst)
 }
 
 // seed writes the NoCloud seed disk itself (seedimg: FAT12, label CIDATA).
@@ -145,7 +153,7 @@ func (q qemu) command(d *Driver, s vmSpec) []string {
 		"-nodefaults", "-no-user-config", "-display", "none", "-monitor", "none",
 		"-drive", "if=pflash,format=raw,readonly=on,file=" + s.Firmware,
 		"-drive", "if=pflash,format=raw,file=" + filepath.Join(dir, efiVars),
-		"-drive", "if=virtio,format=raw,discard=unmap,file=" + filepath.Join(dir, diskFile),
+		"-drive", "if=virtio,format=raw,readonly=on,file=" + filepath.Join(dir, diskFile), // design 5.2.5
 		"-drive", "if=virtio,format=raw,discard=unmap,file=" + filepath.Join(dir, stateFile), // the guest's /dev/vdb
 		"-drive", "if=virtio,format=raw,readonly=on,file=" + filepath.Join(dir, seedDisk),
 		// netd's socket pair is the only NIC: no user-mode network, no shares

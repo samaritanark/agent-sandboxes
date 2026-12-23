@@ -1,0 +1,26 @@
+#!/bin/bash
+# Runs in the initrd once the system disk is mounted on /sysroot. The vfkit and qemu drivers attach
+# that disk read-only, so not even root in the VM can write to it: here it gets an overlay whose
+# upper layer is a tmpfs, and every change to the system is gone at the next start (design 5.2.5).
+# What must last is on the state disk (usr/lib/sandbox/state-disk).
+#
+# A driver that attaches the disk writable (lima, which has no state disk, and hyperv) gets the
+# system disk as it is: a layer there would throw away the state Lima's VM keeps on it.
+set -euo pipefail
+dev=""
+while read -r _ _ majmin _ target _; do
+	[[ "${target}" == /sysroot ]] && dev="${majmin}"
+done < /proc/self/mountinfo
+[[ -n "${dev}" && -r "/sys/dev/block/${dev}/ro" ]] || { echo "root-layer: cannot find the system disk" >&2; exit 1; }
+if [[ "$(< "/sys/dev/block/${dev}/ro")" != 1 ]]; then
+	echo "root-layer: the system disk is writable; using it as it is"
+	exit 0
+fi
+/usr/lib/systemd/systemd-volatile-root overlay /sysroot
+# Each start now begins from the image. A fixed machine ID keeps it from being a first boot every
+# time, and keeps the journal, which is on the state disk, in one directory.
+echo 5a6e64626f784150504c49414e434530 > /sysroot/etc/machine-id
+# There is no partition or file system to grow.
+ln -sfn /dev/null /sysroot/etc/systemd/system/systemd-growfs-root.service
+printf 'growpart: {mode: "off"}\nresize_rootfs: false\n' > /sysroot/etc/cloud/cloud.cfg.d/95-sandbox-read-only.cfg
+echo "root-layer: the system disk is read-only; changes are kept in memory"
