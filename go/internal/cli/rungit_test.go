@@ -18,6 +18,7 @@ func TestLaunchGitIdentity(t *testing.T) {
 	launch := func(identity string, repos ...string) (*sessionspec.Spec, map[string][]byte, string, string) {
 		t.Helper()
 		e, fs, home := launchEnv(t)
+		stubScanner(t, home)
 		args := []string{"run", "--tier", "2", "--i-accept-unvetted-repo"}
 		for _, r := range repos {
 			p := filepath.Join(home, r)

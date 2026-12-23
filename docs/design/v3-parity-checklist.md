@@ -27,8 +27,8 @@ commit `ae9717e` and image 3.0.0-dev.42, from the tests in the tree and the runs
   (OQ-03). That is why most rows about a running session say **Part** for Linux.
 - The maintainer also ran each of these with a real login on image 3.0.0-dev.42 (macOS, Kata,
   2026-12-22): Claude Code and Codex at tiers 1, 2, and 3, and Copilot at tier 1. That shows the agents
-  work, not that a protection holds, so it changes no mark below. Grok could not sign in on that image,
-  and OpenCode was not tried.
+  work, not that a protection holds, so it changes no mark below. Grok signed in at tier 1 on
+  3.0.0-dev.43, but without a subscription, so it has not answered a prompt. OpenCode was not tried.
 - Windows is not counted. Install, `doctor`, upgrade, and rollback have run there; a full `sandbox run`
   has not.
 
