@@ -55,6 +55,7 @@ the operator.
 - [PRINCIPLES.md](../PRINCIPLES.md): design intent and threat model (canonical).
 - Design records: [v3 architecture](design/v3-architecture.md) and the spike records in [design/spikes/](design/spikes/).
 - [Reviewing v3 for security](design/v3-security-review.md): where the security-relevant code is, how it is tested, and what is not.
+- [v3 parity checklist](design/v3-parity-checklist.md): each protection the design requires, what shows it holds, and what has not been shown.
 
 ## Something's wrong
 

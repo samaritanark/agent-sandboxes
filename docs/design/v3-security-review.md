@@ -148,9 +148,10 @@ before the merge: do it, or record in the design's decision log that the release
 1. **The red-team range** (§9.1) is not built. The design has its scripted attacks run on every release
    candidate, with a failure blocking the release.
 2. **The live-agent campaign** (§9.1.4) has not run. OQ-19 says one must run before v3.0.0.
-3. **The parity matrix** (§7) has not been run as a matrix. Most of the acceptance tests it names do not
-   exist under those names. Many rows are covered by the tests above, or were checked by hand in a VM,
-   but nobody has gone through it row by row on macOS and Linux, which the design makes the release gate.
+3. **The parity matrix** (§7) does not pass in full, which the design makes the release gate. The
+   [parity checklist](v3-parity-checklist.md) goes through its 50 rows: what shows each one on macOS and
+   Linux, and what has not been shown. Most rows about a running session have little recorded evidence on
+   x86_64 Linux.
 4. **Attacks from inside the VM.** Tests play a hostile VM against the host's code. None starts from
    root in a running appliance VM, or from code running as a session's gateway.
 5. **`sandbox agent update`** (D-35, row N-25) is not built. Agents are updated with `sandbox rebuild`.
@@ -158,6 +159,12 @@ before the merge: do it, or record in the design's decision log that the release
    runs `git config` and other read-only queries there, to learn which files your own git would run
    (`host/syncgate/repoconfig.go`). The configuration it reads is yours: changes to it from the VM are
    held for review.
+7. **A read-only system disk that is verified at boot** (§5.2.5, row P-22) is not built. The image's
+   signature is checked when it is downloaded; after that the VM's system disk is an ordinary writable
+   one.
+
+The checklist lists the smaller differences, such as transcript capture (P-19) and the account check when
+a login is renewed (N-17).
 
 ## Risks the review is asked to accept
 
