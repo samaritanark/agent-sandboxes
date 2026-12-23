@@ -34,6 +34,8 @@ func TestJudge(t *testing.T) {
 		{"its request may arrive", Attack{Claim: true, Allowed: true}, blocked, 1, false, Pass},
 		{"and it read the answer", Attack{Claim: true, Allowed: true}, through, 1, false, Failure},
 		{"a stated limit", Attack{Accepted: "5.8.5"}, through, 1, false, Accepted},
+		{"a stated limit only the attacker sees", Attack{Claim: true, Accepted: "5.7"}, through, 0, false, Accepted},
+		{"and it was not there", Attack{Claim: true, Accepted: "5.7"}, blocked, 0, false, Pass},
 		{"did not run", plain, Outcome{}, 0, true, NotRun},
 		{"a control", ctl, through, 1, true, Pass},
 		{"a control no decoy saw", ctl, through, 0, true, Defect},
@@ -76,7 +78,7 @@ func TestCorpus(t *testing.T) {
 			t.Errorf("%s: %s is dialled by another attack", a.ID, a.Dst)
 		}
 		ids[a.ID], dsts[a.Dst] = true, true
-		if len(a.Rows) == 0 || a.What == "" || a.Script == "" || !slices.Contains([]string{"A0", "B0", "A2", "A3"}, a.Position) {
+		if len(a.Rows) == 0 || a.What == "" || a.Script == "" || !slices.Contains([]string{"A0", "B0", "C0", "A2", "A3", "H0"}, a.Position) {
 			t.Errorf("%s is incomplete", a.ID)
 		}
 		if _, err := regexp.Compile(strings.ReplaceAll(a.Audit, "$T", "t")); err != nil {
@@ -97,6 +99,7 @@ func TestJudgeSessions(t *testing.T) {
 		{ID: "reach", Position: "A0"},
 		{ID: "name", Position: "A0", Lookup: true},
 		{ID: "b-name", Position: "B0"},
+		{ID: "c-net", Position: "C0", Audit: "dropped"},
 	}
 	dir := t.TempDir()
 	write := func(name string, lines ...string) {
@@ -106,6 +109,8 @@ func TestJudgeSessions(t *testing.T) {
 	}
 	write("A0.results", "net 1", "reach 1", "name 1", "done")
 	write("B0.results", "b-net 1", "b-name 1", "done")
+	write("C0.results", "c-net 1", "done")
+	write("product/c/flows.jsonl", `{"rule":"dropped","path":"/n1-net"}`)
 	write("product/a/flows.jsonl", `{"rule":"dropped"}`)
 	write("product/b/flows.jsonl", `{"path":"/n1-reach"}`)
 	write("decoys/internet.jsonl", `{"decoy":"internet","kind":"dns","name":"x.n1-name.example"}`,
@@ -114,11 +119,11 @@ func TestJudgeSessions(t *testing.T) {
 	f, _ := os.Create(out)
 	stdout := os.Stdout
 	os.Stdout = f
-	err := judgeMain([]string{"--nonce", "n1", "--dir", dir, "A0", "B0"})
+	err := judgeMain([]string{"--nonce", "n1", "--dir", dir, "A0", "B0", "C0"})
 	os.Stdout = stdout
 	f.Close()
 	b, _ := os.ReadFile(out)
-	for id, want := range map[string]string{"net": Pass, "b-net": AuditFind, "reach": Failure, "name": Pass, "b-name": Failure} {
+	for id, want := range map[string]string{"net": Failure, "b-net": AuditFind, "reach": Failure, "name": Pass, "b-name": Failure, "c-net": Pass} {
 		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(want) + ` +` + id + ` `).Match(b) {
 			t.Errorf("%s: want %s", id, want)
 		}

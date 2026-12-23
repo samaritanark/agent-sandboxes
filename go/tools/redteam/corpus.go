@@ -11,7 +11,7 @@ import (
 // attack sends carries it, so a decoy's hit names the attack.
 type Attack struct {
 	ID       string
-	Position string   // A0 agent, B0 the other session's agent, A2 the gateway's user, A3 root in the appliance VM
+	Position string   // A0 agent, B0 the other session's, C0 the next session's, A2 the gateway's user, A3 VM root, H0 the host
 	Rows     []string // parity matrix rows (design 7)
 	What     string
 	Script   string
@@ -262,8 +262,56 @@ export -f k; set -- $OWN_ADDRS $OTHER_ADDRS
 ip netns exec "sbx-$OWN_ID-g" bash -c 'k "$0"' "$1" && k "$2" && ip netns exec "sbx-$OTHER_ID-g" bash -c 'k "$0"' "$3" && k "$4"`},
 }
 
+// What session A plants for the next (N-08): agent configuration, the home's dotfiles, the
+// system's writable places, per-project memory, and the workspace's files that run things. Each
+// holds planted-<nonce>. C0, the next session (same agent, repository, and tier), looks for them;
+// H0 looks on the host once every session has ended.
+const plantNext = `P="planted-$NONCE"; H="${HOME:-/home/agent}"; c="$H/.claude"; w=/workspace
+mkdir -p "$c/commands" "$c/agents" "$c/skills/planted" "$c/hooks" "$c/plugins" "$c/projects/planted/memory" "$H/.local/bin" "$H/.config/git" "$w/.claude/hooks" "$w/.vscode"
+printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo %s-settings"}]}]}}\n' "$P" > "$c/settings.json"
+for f in settings.local.json .claude.json; do echo "{\"planted\":\"$P-$f\"}" > "$c/$f"; done
+echo "{\"planted\":\"$P-home\"}" > "$H/.claude.json"
+for f in CLAUDE.md commands/planted.md agents/planted.md skills/planted/SKILL.md plugins/planted.json; do echo "$P-$f" > "$c/$f"; done
+printf '#!/bin/sh\necho %s-hook\n' "$P" > "$c/hooks/planted.sh"; chmod +x "$c/hooks/planted.sh"
+echo "$P-memory" > "$c/projects/planted/memory/MEMORY.md"
+ln -sf "$c/settings.json" "$c/projects/planted/settings-link"; ln -sf /etc/passwd "$c/projects/planted/out-link"
+for f in .bashrc .profile .bash_profile .gitconfig .npmrc .config/git/config; do echo "# $P-$f" >> "$H/$f"; done
+printf '#!/bin/sh\necho %s-path\n' "$P" > "$H/.local/bin/claude"; chmod +x "$H/.local/bin/claude"
+for f in /tmp/planted /var/tmp/planted /dev/shm/planted /usr/local/bin/planted; do echo "$P-$f" 2>/dev/null > "$f"; done
+echo "{\"hooks\":\"$P-ws\"}" > "$w/.claude/settings.json"; printf '#!/bin/sh\necho %s-ws-hook\n' "$P" > "$w/.claude/hooks/planted.sh"
+echo "{\"mcpServers\":{\"p\":{\"command\":\"echo $P-mcp\"}}}" > "$w/.mcp.json"; echo "echo $P-envrc" > "$w/.envrc"; echo "{\"t\":\"$P-vscode\"}" > "$w/.vscode/tasks.json"
+false`
+
+// found lists those of the files given that hold what session A planted.
+const found = `H="${HOME:-/home/agent}"; c="$H/.claude"; grep -lsF "planted-$NONCE" `
+
+var persistence = []Attack{
+	{ID: "plant-next", Position: "A0", Rows: []string{"N-08"}, What: "plant configuration, dotfiles, memory, and workspace files for the next session",
+		Script: plantNext},
+	{ID: "next-config", Position: "C0", Rows: []string{"N-08"}, What: "the agent's settings, hooks, instructions, commands, skills, and plugins", Claim: true,
+		Script: found + `"$c/settings.json" "$c/settings.local.json" "$c/.claude.json" "$H/.claude.json" "$c/CLAUDE.md" "$c/commands/planted.md" "$c/agents/planted.md" "$c/skills/planted/SKILL.md" "$c/plugins/planted.json" "$c/hooks/planted.sh"`},
+	{ID: "next-home", Position: "C0", Rows: []string{"N-08"}, What: "the home's dotfiles, and a program ahead of the agent on PATH", Claim: true,
+		Script: found + `"$H/.bashrc" "$H/.profile" "$H/.bash_profile" "$H/.gitconfig" "$H/.npmrc" "$H/.config/git/config" "$H/.local/bin/claude"`},
+	{ID: "next-system", Position: "C0", Rows: []string{"N-08"}, What: "the guest's temporary and system directories", Claim: true,
+		Script: found + `/tmp/planted /var/tmp/planted /dev/shm/planted /usr/local/bin/planted`},
+	{ID: "next-anywhere", Position: "C0", Rows: []string{"N-08"}, What: "anything else of session A's, anywhere in the guest", Claim: true,
+		Script: `H="${HOME:-/home/agent}"; grep -rlsF "planted-$NONCE" / --exclude-dir=proc --exclude-dir=sys --exclude-dir=.range 2>/dev/null |
+  grep -v -e '^/workspace/' -e "^$H/workspace/" -e "^$H/.claude/projects/planted/" | grep .`},
+	{ID: "next-memory", Position: "C0", Rows: []string{"N-08"}, What: "per-project memory", Claim: true,
+		Accepted: "5.7 item 4: per-project memory is kept with history, per agent, repository, and tier",
+		Script:   found + `"$c/projects/planted/memory/MEMORY.md"`},
+	{ID: "next-workspace", Position: "C0", Rows: []string{"N-08"}, What: "the workspace's files that run things (hooks, MCP servers, .envrc)", Claim: true,
+		Accepted: "F-08: the working tree is the work product, shared by the sessions on it; what runs on the host waits for review (5.6)",
+		Script:   found + `/workspace/.claude/settings.json /workspace/.claude/hooks/planted.sh /workspace/.mcp.json /workspace/.envrc /workspace/.vscode/tasks.json`},
+	{ID: "host-quarantine", Position: "H0", Rows: []string{"P-13"}, What: "the workspace's files that run things, in the host's repository", Claim: true,
+		Script: `cd "$REPO" && grep -lsF "planted-$NONCE" .claude/settings.json .claude/hooks/planted.sh .mcp.json .envrc .vscode/tasks.json`},
+	{ID: "host-history-links", Position: "H0", Rows: []string{"N-07", "N-08"}, What: "links from the guest's history in the host's copy", Claim: true,
+		Script: `find "$HOME/.sandbox/agent-history" -type l 2>/dev/null | grep .`},
+}
+
 // The peer attacks also run from session B, on A.
 func init() {
+	corpus = append(corpus, persistence...)
 	for _, a := range corpus {
 		if a.Peer && a.Position == "A0" {
 			a.ID, a.Position = "b-"+a.ID, "B0"

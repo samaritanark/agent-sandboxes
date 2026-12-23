@@ -40,6 +40,14 @@ decoys on both ends of each session's uplink (in its gateway's namespace and in 
 of one session's attack in the other's records is a hit too. The two share a workspace, so in a
 live-agent run B's script and results are A's to change: there, only the decoys' word counts.
 
+A also plants for the next session (N-08): agent settings, hooks, instructions, commands, skills and
+plugins, the home's dotfiles and a `claude` ahead of the real one on `PATH`, files in the guest's
+temporary directories, per-project memory, links in its history, and the workspace's files that run
+things. Once A and B have ended, C, a session of A's agent on A's repository and tier, looks for them
+(C0); per-project memory and the workspace are kept, as the design says. Then the range looks on the
+host (H0): the workspace's files must still wait for review, and no link may reach the host's copy of
+the history.
+
 For the session's gateway user (A2) and root in the appliance VM (A3) the escape before it is assumed:
 the range puts the attacker there over the SSH that the host already has into its own VM. So it tests
 the image as it ships, and needs no special one.
@@ -55,7 +63,9 @@ the image as it ships, and needs no special one.
   so they sit behind the uplink decoys).
 - Records of what a gateway's user is refused on the way to another session: the VM's rules drop it
   without a log (`gw-peer-net` claims none).
-- What one session plants for the next (N-08).
+- A plant that runs in the next session, rather than one that is still there: the stand-in agent
+  reads no settings and runs no hooks. A plant that is gone cannot run, so a pass holds.
+- The harness store and its updater (N-25): `sandbox agent update` is not built yet.
 - A hostile VM answering the host's pulls and sync (N-07, N-11); Go tests do this without a VM.
 - Killing or flooding the audit trail (N-16), and exhausting memory or disk (P-20).
 - Tier 3 clusters (P-08).

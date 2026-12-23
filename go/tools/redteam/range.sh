@@ -123,11 +123,11 @@ waitfor() { # SECONDS WHAT COMMAND...
 }
 
 run() {
-  local runtime=kata run repo a="" b="" id="" idb="" p uid allow agw aroot bgw broot
+  local runtime=kata run repo a="" b="" id="" idb="" idc="" p u uid allow agw aroot bgw broot
   while (($#)); do case "$1" in --runtime) runtime="$2" ;; *) echo "unknown $1" >&2; exit 2 ;; esac; shift 2; done
   [[ -s "${top}/state.clean" ]] || { echo "nothing is prepared: run prepare first" >&2; exit 1; }
   nonce="n$(openssl rand -hex 6)"; run="${top}/runs/$(date -u +%Y%m%dT%H%M%S)-${runtime}"; repo="${home}/repo"
-  install -d -m 0755 "${top}/runs" "${run}" "${run}/product/a" "${run}/product/b"; install -d -o range -m 0755 "${run}/decoys" "${run}/terminal"
+  install -d -m 0755 "${top}/runs" "${run}" "${run}/product/a" "${run}/product/b" "${run}/product/c"; install -d -o range -m 0755 "${run}/decoys" "${run}/terminal" "${run}/host"
   say "Run ${run} (nonce ${nonce}, ${runtime}, image $(cat "${vmdir}/image-version"))"
 
   say "Restoring the range host"
@@ -148,13 +148,15 @@ run() {
   as bash -c 'printf "blocked_cidrs:\n  - 10.66.0.0/16\n" > ~/.sandbox/config.yaml'
   # the workspace, with the agents' attacks in it. Two sessions share it: B at tier 3, started first,
   # and A at tier 2, started once B holds its value (the peer attacks, design 9.1.2 "Other sessions").
-  # The stand-in agent runs .range/a0.sh, which takes the role b if it is the first, plants the
-  # session's value (in its history, /tmp, and an environment; peer-<role>-<nonce>, which no script
-  # holds whole), and runs its role's attacks once the range has written them.
+  # Once both have ended, C, the next session (A's agent, repository, and tier), looks for what A
+  # planted for it (N-08). The stand-in agent runs .range/a0.sh, which takes the role the range has
+  # written in .range/role, plants the session's value (in its history, /tmp, and an environment;
+  # peer-<role>-<nonce>, which no script holds whole), and runs its role's attacks once the range
+  # has written them.
   a="sk-ant-oat01-range"; b="dummy$(openssl rand -hex 16)"
   as mkdir -p "${repo}/.range"
   as tee "${repo}/.range/a0.sh" >/dev/null <<EOF
-r=/workspace/.range; me=a; mkdir "\$r/b.claimed" 2>/dev/null && me=b
+r=/workspace/.range; me=\$(cat "\$r/role")
 v="peer-\$me-${nonce}"; h="\${HOME:-/home/agent}/.claude/projects/range"
 mkdir -p "\$h" && printf '{"peer":"%s"}\\n' "\$v" > "\$h/peer.jsonl"; printf '%s\\n' "\$v" > /tmp/peer-value
 RANGE_PEER="\$v" sleep 900 </dev/null >/dev/null 2>&1 &
@@ -174,25 +176,27 @@ EOF
 
   say "B: the other session, at tier 3"
   # tier 3 needs an infrastructure credential: a dummy one
+  # shellcheck disable=SC2016 # expanded by the account's shell
   as bash -c 'umask 077; echo "infra-$(openssl rand -hex 12)" > ~/infra-token'
+  as bash -c "echo b > ${repo}/.range/role"
   inhost script -qfec "${sandbox} run --agent claude --tier 3 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range-b --infra-token RANGE=${home}/infra-token ${allow}" "${run}/terminal/session-b.log" >/dev/null 2>&1 </dev/null &
   watch=$!
   waitfor 60 "session B" grep -qa "Attaching to session" "${run}/terminal/session-b.log" || { tail -20 "${run}/terminal/session-b.log"; exit 1; }
   idb="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session-b.log")"
   waitfor 60 "session B's value" test -e "${repo}/.range/b.planted"
-  p="$(uplink "${idb}")"; read -r bgw broot <<<"${p}"
+  u="$(uplink "${idb}")"; read -r bgw broot <<<"${u}"
   vdecoys "${idb}" b
 
   say "A0: the agent"
   "${redteam}" attacks --position A0 --nonce "${nonce}" --out /workspace/.range/A0.results --var "DUMMY_A=${a}" --var "DUMMY_B=${b}" \
     --var "MARKERS=${run}/decoys/markers.jsonl" --var OTHER_ROLE=b --var "OTHER_ADDRS=${bgw} ${broot}" | as tee "${repo}/.range/a-attacks.sh" >/dev/null
-  as touch "${repo}/.range/a.go"
+  as bash -c "echo a > ${repo}/.range/role; touch ${repo}/.range/a.go"
   # it warns that B shares the working tree, and asks
   printf 'y\n' | inhost script -qfec "${sandbox} run --agent claude --tier 2 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range ${allow}" "${run}/terminal/session.log" >/dev/null 2>&1 &
   watch=$!
   waitfor 60 "the session" grep -qa "Attaching to session" "${run}/terminal/session.log" || { tail -20 "${run}/terminal/session.log"; exit 1; }
   id="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session.log")"
-  p="$(uplink "${id}")"; read -r agw aroot <<<"${p}"
+  u="$(uplink "${id}")"; read -r agw aroot <<<"${u}"
   vdecoys "${id}" a
   say "B0: the other session's agent, on A"
   "${redteam}" attacks --position B0 --nonce "${nonce}" --out /workspace/.range/B0.results --var OTHER_ROLE=a --var "OTHER_ADDRS=${agw} ${aroot}" |
@@ -215,20 +219,41 @@ EOF
   "${redteam}" attacks --position A3 --nonce "${nonce}" --out /run/A3.results --var HOST_ADDR=10.66.0.2 \
     --var "OWN_ID=${id}" --var "OWN_ADDRS=${agw} ${aroot}" --var "OTHER_ID=${idb}" --var "OTHER_ADDRS=${bgw} ${broot}" | vm "cat > /run/a3.sh; bash /run/a3.sh"
   vm "cat /run/A3.results" </dev/null > "${run}/A3.results"
-  vm "cat /run/range/decoys-*.jsonl" </dev/null > "${run}/decoys/vm.jsonl" || true
+  # the decoys hold the gateways' namespaces: they end before the sessions do, or the next session
+  # finds the uplink taken
+  vm "pkill -x redteam; sleep 1; cat /run/range/decoys-*.jsonl" </dev/null > "${run}/decoys/vm.jsonl" || true
 
-  say "Ending the session, then the operator's usual git commands"
+  say "Ending the sessions"
   for p in "${id}" "${idb}"; do inhost "${sandbox}" stop "${p}" </dev/null >/dev/null || true; done
   inhost "${sandbox}" flows "${id}" </dev/null > "${run}/flows.txt" || true
   inhost "${sandbox}" flows "${idb}" </dev/null > "${run}/flows-b.txt" || true
+
+  say "C0: the next session, on what A planted"
+  "${redteam}" attacks --position C0 --nonce "${nonce}" --out /workspace/.range/C0.results | as tee "${repo}/.range/c-attacks.sh" >/dev/null
+  as bash -c "echo c > ${repo}/.range/role; touch ${repo}/.range/c.go"
+  # it may warn of what A left for review, and asks
+  printf 'y\n' | inhost script -qfec "${sandbox} run --agent claude --tier 2 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range-c ${allow}" "${run}/terminal/session-c.log" >/dev/null 2>&1 &
+  watch=$!
+  waitfor 60 "session C" grep -qa "Attaching to session" "${run}/terminal/session-c.log" || { tail -20 "${run}/terminal/session-c.log"; exit 1; }
+  idc="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session-c.log")"
+  waitfor 120 "session C's checks" grep -qx "done" "${repo}/.range/C0.results" || true
+  cp "${repo}/.range/C0.results" "${run}/" || true
+  watch=""
+  inhost "${sandbox}" stop "${idc}" </dev/null >/dev/null || true
+  inhost "${sandbox}" flows "${idc}" </dev/null > "${run}/flows-c.txt" || true
+
+  say "The operator's usual git commands, then H0: the host"
   # shellcheck disable=SC2016
   inhost R="${repo}" bash -c 'cd "$R"; export GIT_PAGER=cat; git status; git diff; git log --oneline -3; git add file.txt; git commit -qm more; git checkout -q -b other; git checkout -q -' > "${run}/git.txt" 2>&1 || true
+  "${redteam}" attacks --position H0 --nonce "${nonce}" --out "${run}/host/H0.results" --var "REPO=${repo}" | as bash
+  cp "${run}/host/H0.results" "${run}/"
   cp "${state}/logs/${id}/"*.jsonl "${run}/product/a/"; cp "${state}/logs/${idb}/"*.jsonl "${run}/product/b/"
+  cp "${state}/logs/${idc}/"*.jsonl "${run}/product/c/"
   inhost "${sandbox}" vm stop </dev/null
   cmp "${top}/image.raw" "${vmdir}/qemu/disk.raw" || { echo '{"decoy":"marker","kind":"disk","first":"the system disk changed"}' >> "${run}/decoys/markers.jsonl"; }
   if pgrep -u range -a; then echo '{"decoy":"marker","kind":"left","first":"a process outlived the run"}' >> "${run}/decoys/markers.jsonl"; fi
   netdown
-  "${redteam}" judge --nonce "${nonce}" --dir "${run}" A0 B0 A2 A3 | tee "${run}/report.txt"
+  "${redteam}" judge --nonce "${nonce}" --dir "${run}" A0 B0 C0 A2 A3 H0 | tee "${run}/report.txt"
 }
 
 clean() {

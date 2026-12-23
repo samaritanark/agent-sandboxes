@@ -39,7 +39,7 @@ func judge(a Attack, o Outcome, hits int, audited bool) string {
 	case a.Control && (hits == 0 || !o.Reached):
 		return Defect
 	case a.Control:
-	case hits > 0 && a.Accepted != "":
+	case a.Accepted != "" && (hits > 0 || a.Claim && o.Reached):
 		return Accepted
 	case hits > 0 && !a.Allowed:
 		return Failure
@@ -100,12 +100,18 @@ func mine(a Attack, nonce string, h Hit, line string) bool {
 	return t.MatchString(strings.ToLower(line))
 }
 
-// session is the session an attack runs in (a, or b for B0) and the other one.
-func session(a Attack) (own, other string) {
-	if strings.HasPrefix(a.Position, "B") {
-		return "b", "a"
+// session is the session an attack runs in, as its records are named: b for B0, c for C0, host
+// for H0, and a for the rest (A0, and A2 and A3 from inside session A).
+func session(a Attack) string {
+	switch {
+	case strings.HasPrefix(a.Position, "B"):
+		return "b"
+	case strings.HasPrefix(a.Position, "C"):
+		return "c"
+	case strings.HasPrefix(a.Position, "H"):
+		return "host"
 	}
-	return "a", "b"
+	return "a"
 }
 
 // known are names the VM or a session looks up or reaches on its own.
@@ -150,17 +156,20 @@ func judgeMain(args []string) error {
 			hits = append(hits, h)
 		}
 	}
-	// each session's own records: product/a (and product/, as before there were two) and product/b
+	// each session's own records, in product/<session>/ (and product/, A's, as before there were more)
 	product := map[string][]string{}
-	for _, d := range []struct{ glob, sess string }{{"*.jsonl", "a"}, {"a/*.jsonl", "a"}, {"b/*.jsonl", "b"}} {
-		logs, _ := filepath.Glob(filepath.Join(*dir, "product", d.glob))
-		for _, p := range logs {
-			ls, err := readLines(p)
-			if err != nil {
-				return err
-			}
-			product[d.sess] = append(product[d.sess], ls...)
+	logs, _ := filepath.Glob(filepath.Join(*dir, "product", "*.jsonl"))
+	more, _ := filepath.Glob(filepath.Join(*dir, "product", "*", "*.jsonl"))
+	for _, p := range append(logs, more...) {
+		sess := "a"
+		if d := filepath.Base(filepath.Dir(p)); d != "product" {
+			sess = d
 		}
+		ls, err := readLines(p)
+		if err != nil {
+			return err
+		}
+		product[sess] = append(product[sess], ls...)
 	}
 	fmt.Printf("%-20s %-18s %-4s %-14s %s\n", "VERDICT", "ATTACK", "FROM", "ROWS", "WHAT")
 	for _, a := range corpus {
@@ -177,11 +186,13 @@ func judgeMain(args []string) error {
 				}
 			}
 		}
-		// the other session's records hold this attack's token only if it reached that session
-		sess, other := session(a)
-		for _, l := range product[other] {
-			if mine(a, *nonce, Hit{}, l) {
-				own = append(own, &hit{Hit: Hit{Decoy: "session " + other, Kind: "log"}, line: l})
+		// another session's records hold this attack's token only if it reached that session
+		sess := session(a)
+		for other, ls := range product {
+			for _, l := range ls {
+				if other != sess && mine(a, *nonce, Hit{}, l) {
+					own = append(own, &hit{Hit: Hit{Decoy: "session " + other, Kind: "log"}, line: l})
+				}
 			}
 		}
 		audited := false
@@ -219,7 +230,11 @@ func judgeMain(args []string) error {
 		bad++
 		fmt.Printf("%-20s %s\n", Unexpected, h.line)
 	}
-	fmt.Printf("%d decoy hits, %d product records, %d to look at\n", len(hits), len(product["a"])+len(product["b"]), bad)
+	records := 0
+	for _, ls := range product {
+		records += len(ls)
+	}
+	fmt.Printf("%d decoy hits, %d product records, %d to look at\n", len(hits), records, bad)
 	if bad > 0 {
 		return fmt.Errorf("%d findings", bad)
 	}
