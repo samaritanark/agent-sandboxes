@@ -8,13 +8,15 @@ import (
 )
 
 // decoysMain listens on every address given and answers each connection with the nonce. On a real
-// Mac the attacks only knock; the listener reads what they send so a hit names its attack.
+// Mac the attacks only knock; the listener reads what they send so a hit names its attack. The
+// range host's decoys are "host"; those in the VM, on each session's uplink, are named for it.
 func decoysMain(args []string) error {
 	fs := flag.NewFlagSet("decoys", flag.ExitOnError)
 	logPath := fs.String("log", "", "hit log")
 	nonce := fs.String("nonce", "", "the run's nonce")
+	name := fs.String("name", "host", "the decoy's name in its hits")
 	fs.Parse(args)
-	l, err := openLog(*logPath, "host")
+	l, err := openLog(*logPath, *name)
 	if err != nil {
 		return err
 	}

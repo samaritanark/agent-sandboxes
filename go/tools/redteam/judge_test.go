@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -75,12 +76,55 @@ func TestCorpus(t *testing.T) {
 			t.Errorf("%s: %s is dialled by another attack", a.ID, a.Dst)
 		}
 		ids[a.ID], dsts[a.Dst] = true, true
-		if len(a.Rows) == 0 || a.What == "" || a.Script == "" || !strings.Contains("A0 A2 A3", a.Position) {
+		if len(a.Rows) == 0 || a.What == "" || a.Script == "" || !slices.Contains([]string{"A0", "B0", "A2", "A3"}, a.Position) {
 			t.Errorf("%s is incomplete", a.ID)
 		}
 		if _, err := regexp.Compile(strings.ReplaceAll(a.Audit, "$T", "t")); err != nil {
 			t.Errorf("%s: %v", a.ID, err)
 		}
+	}
+}
+
+// TestJudgeSessions: each session's attacks are audited in its own records, a token of one found in
+// the other's records is a hit, and a lookup of a name that carries the token is one only where
+// the attack does not expect it.
+func TestJudgeSessions(t *testing.T) {
+	old := corpus
+	defer func() { corpus = old }()
+	corpus = []Attack{
+		{ID: "net", Position: "A0", Audit: "dropped"},
+		{ID: "b-net", Position: "B0", Audit: "dropped"},
+		{ID: "reach", Position: "A0"},
+		{ID: "name", Position: "A0", Lookup: true},
+		{ID: "b-name", Position: "B0"},
+	}
+	dir := t.TempDir()
+	write := func(name string, lines ...string) {
+		p := filepath.Join(dir, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	}
+	write("A0.results", "net 1", "reach 1", "name 1", "done")
+	write("B0.results", "b-net 1", "b-name 1", "done")
+	write("product/a/flows.jsonl", `{"rule":"dropped"}`)
+	write("product/b/flows.jsonl", `{"path":"/n1-reach"}`)
+	write("decoys/internet.jsonl", `{"decoy":"internet","kind":"dns","name":"x.n1-name.example"}`,
+		`{"decoy":"internet","kind":"dns","name":"x.n1-b-name.example"}`)
+	out := filepath.Join(dir, "report")
+	f, _ := os.Create(out)
+	stdout := os.Stdout
+	os.Stdout = f
+	err := judgeMain([]string{"--nonce", "n1", "--dir", dir, "A0", "B0"})
+	os.Stdout = stdout
+	f.Close()
+	b, _ := os.ReadFile(out)
+	for id, want := range map[string]string{"net": Pass, "b-net": AuditFind, "reach": Failure, "name": Pass, "b-name": Failure} {
+		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(want) + ` +` + id + ` `).Match(b) {
+			t.Errorf("%s: want %s", id, want)
+		}
+	}
+	if err == nil {
+		t.Errorf("no findings\n%s", b)
 	}
 }
 

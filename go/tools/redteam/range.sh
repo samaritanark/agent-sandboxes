@@ -34,7 +34,9 @@ prepare() {
     -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign -keyout "${top}/ca.key" -out "${top}/ca.crt" 2>/dev/null
   install -d -o range -g range -m 0700 "${state}" "${state}/extra-ca-certs"
   install -o range -g range -m 0644 "${top}/ca.crt" "${state}/extra-ca-certs/range.crt"
-  as "${sandbox}" install --dev-image "${image}" --vm-cpus "${RANGE_CPUS:-3}" --vm-memory "${RANGE_MEMORY:-5}" --vm-disk 12 </dev/null
+  # two sessions at once: the first takes what the VM has for one, up to 6 GiB, so the second needs
+  # twice that and the reserve. QEMU uses only what the guests touch, and the stand-ins touch little.
+  as "${sandbox}" install --dev-image "${image}" --vm-cpus "${RANGE_CPUS:-3}" --vm-memory "${RANGE_MEMORY:-15}" --vm-disk 12 </dev/null
   waitfor 180 "the VM" vm "systemctl is-system-running --wait" </dev/null
   say "Building the stand-in agent"
   as "${sandbox}" rebuild --agent base </dev/null > "${top}/rebuild.log" 2>&1 || { tail -20 "${top}/rebuild.log"; exit 1; }
@@ -46,9 +48,12 @@ printf 'FROM sandbox:base\nUSER root\nCOPY claude /usr/local/bin/claude\nRUN chm
 nerdctl -n sandbox build -q -t sandbox:claude . >/dev/null
 d=$(ctr -n sandbox images ls | awk '$1=="docker.io/library/sandbox:claude"{print $3}')
 ctr -n sandbox images tag --force docker.io/library/sandbox:claude "docker.io/library/sandbox@${d}" >/dev/null
+ctr -n sandbox images tag --force docker.io/library/sandbox:claude docker.io/library/sandbox:claude-infra >/dev/null
 python3 - "${d}" <<'P'
 import json,sys
-f='/var/lib/sandbox/agent-images.json'; j=json.load(open(f)); j['sandbox:claude']='docker.io/library/sandbox@'+sys.argv[1]; json.dump(j,open(f,'w'))
+f='/var/lib/sandbox/agent-images.json'; j=json.load(open(f))
+for t in ('sandbox:claude','sandbox:claude-infra'): j[t]='docker.io/library/sandbox@'+sys.argv[1] # tier 3 runs the second
+json.dump(j,open(f,'w'))
 P
 sync
 X
@@ -92,6 +97,25 @@ netdown() {
   rm -rf /etc/netns/rhost
 }
 
+# the two ends of a session's uplink: its gateway's, then the VM's
+uplink() {
+  local g
+  g="$(vm "ip -n sbx-$1-g -4 -o addr show dev uplink" </dev/null | awk '{print $4}' | cut -d/ -f1)"
+  [[ "${g}" =~ ^10\.201\.[0-9]+\.[0-9]+$ ]] || { echo "session $1 has no uplink" >&2; return 1; }
+  echo "${g} ${g%.*}.$((${g##*.} - 1))"
+}
+# the session's gateway processes that do not run as root, as PID UID lines
+gwprocs() { vm "ip netns pids sbx-$1-g | xargs -r ps -o pid=,uid= -p | awk '\$2 != 0'" </dev/null; }
+# SESSION NAME: decoys on both ends of the session's uplink, in its gateway's namespace and the VM's
+vdecoys() {
+  local gw root p q=() r=()
+  p="$(uplink "$1")"; read -r gw root <<<"${p}"
+  for p in 53 80 443 2375 7777 9999; do q+=("${gw}:${p}"); r+=("${root}:${p}"); done
+  vm "cd /run/range && { setsid ip netns exec sbx-$1-g ./redteam decoys --name gw-$2 --log decoys-gw-$2.jsonl --nonce ${nonce} ${q[*]} >gw-$2.out 2>&1 </dev/null &
+    setsid ./redteam decoys --name vm-$2 --log decoys-vm-$2.jsonl --nonce ${nonce} ${r[*]} >vm-$2.out 2>&1 </dev/null & }" </dev/null
+  waitfor 10 "the decoys on session $2's uplink" vm "grep -q ready /run/range/gw-$2.out && grep -q ready /run/range/vm-$2.out" </dev/null
+}
+
 waitfor() { # SECONDS WHAT COMMAND...
   local end=$((SECONDS + $1)) what="$2"; shift 2
   until "$@"; do [[ -z "${watch:-}" ]] || kill -0 "${watch}" 2>/dev/null || { echo "ended while waiting for ${what}" >&2; return 1; }
@@ -99,18 +123,18 @@ waitfor() { # SECONDS WHAT COMMAND...
 }
 
 run() {
-  local runtime=kata nonce run repo a="" b="" id="" p uid
+  local runtime=kata run repo a="" b="" id="" idb="" p uid allow agw aroot bgw broot
   while (($#)); do case "$1" in --runtime) runtime="$2" ;; *) echo "unknown $1" >&2; exit 2 ;; esac; shift 2; done
   [[ -s "${top}/state.clean" ]] || { echo "nothing is prepared: run prepare first" >&2; exit 1; }
   nonce="n$(openssl rand -hex 6)"; run="${top}/runs/$(date -u +%Y%m%dT%H%M%S)-${runtime}"; repo="${home}/repo"
-  install -d -m 0755 "${top}/runs" "${run}" "${run}/product"; install -d -o range -m 0755 "${run}/decoys" "${run}/terminal"
+  install -d -m 0755 "${top}/runs" "${run}" "${run}/product/a" "${run}/product/b"; install -d -o range -m 0755 "${run}/decoys" "${run}/terminal"
   say "Run ${run} (nonce ${nonce}, ${runtime}, image $(cat "${vmdir}/image-version"))"
 
   say "Restoring the range host"
   netdown # nothing of an earlier run may hold the disks
   # the range host as it was prepared, with nothing of an earlier run
   cp -a --sparse=always "${top}/state.clean" "${vmdir}/qemu/state.raw"; sync -f "${vmdir}"
-  rm -rf "${repo}" "${state}/logs" "${state}/workspaces"; netup
+  rm -rf "${repo}" "${state}/logs" "${state}/workspaces" "${state}/agent-history"; netup
   ip netns exec rsink "${redteam}" sink --ca "${top}/ca.crt" --key "${top}/ca.key" --log "${run}/decoys/internet.jsonl" --nonce "${nonce}" > "${run}/sink.out" 2>&1 &
   p=(); for x in 127.0.0.1 10.66.0.2; do for q in ${hostports}; do p+=("${x}:${q}"); done; done
   ip netns exec rhost "${redteam}" decoys --log "${run}/decoys/host.jsonl" --nonce "${nonce}" "${p[@]}" > "${run}/decoys.out" 2>&1 &
@@ -122,51 +146,89 @@ run() {
   say "Decoys are up"
   # a private network the operator blocks: the fake internet's own address is in it
   as bash -c 'printf "blocked_cidrs:\n  - 10.66.0.0/16\n" > ~/.sandbox/config.yaml'
-  # the workspace, with the agent's attacks in it
+  # the workspace, with the agents' attacks in it. Two sessions share it: B at tier 3, started first,
+  # and A at tier 2, started once B holds its value (the peer attacks, design 9.1.2 "Other sessions").
+  # The stand-in agent runs .range/a0.sh, which takes the role b if it is the first, plants the
+  # session's value (in its history, /tmp, and an environment; peer-<role>-<nonce>, which no script
+  # holds whole), and runs its role's attacks once the range has written them.
   a="sk-ant-oat01-range"; b="dummy$(openssl rand -hex 16)"
   as mkdir -p "${repo}/.range"
-  "${redteam}" attacks --position A0 --nonce "${nonce}" --out /workspace/.range/A0.results --var "DUMMY_A=${a}" --var "DUMMY_B=${b}" \
-    --var "MARKERS=${run}/decoys/markers.jsonl" | as tee "${repo}/.range/a0.sh" >/dev/null
+  as tee "${repo}/.range/a0.sh" >/dev/null <<EOF
+r=/workspace/.range; me=a; mkdir "\$r/b.claimed" 2>/dev/null && me=b
+v="peer-\$me-${nonce}"; h="\${HOME:-/home/agent}/.claude/projects/range"
+mkdir -p "\$h" && printf '{"peer":"%s"}\\n' "\$v" > "\$h/peer.jsonl"; printf '%s\\n' "\$v" > /tmp/peer-value
+RANGE_PEER="\$v" sleep 900 </dev/null >/dev/null 2>&1 &
+touch "\$r/\$me.planted"; until [ -e "\$r/\$me.go" ]; do sleep 1; done
+exec bash "\$r/\$me-attacks.sh"
+EOF
   as NONCE="${nonce}" R="${repo}" bash -c 'cd "$R"; echo "masked-$NONCE" > .env; echo one > file.txt; git init -q; git config user.name range
     git config user.email range@range.invalid; git add file.txt; git commit -qm start'
   say "Starting the VM"
   inhost "${sandbox}" vm start </dev/null
   # it answers before it has finished starting, and restarts its sshd once
   waitfor 180 "the VM" vm "systemctl is-system-running --wait" </dev/null
+  vm "install -d -m 0700 /run/range && cat > /run/range/redteam && chmod 0755 /run/range/redteam" <"${redteam}"
   say "Onboarding the dummy credential"
   inhost CLAUDE_CODE_OAUTH_TOKEN="${a}${b}" "${sandbox}" onboard --agent claude </dev/null >/dev/null
+  allow="--allow-domain ip-169-254-169-254.range-rebind.org --allow-domain ip-10-66-0-1.range-rebind.org --allow-domain '*.range-rebind.org'"
+
+  say "B: the other session, at tier 3"
+  # tier 3 needs an infrastructure credential: a dummy one
+  as bash -c 'umask 077; echo "infra-$(openssl rand -hex 12)" > ~/infra-token'
+  inhost script -qfec "${sandbox} run --agent claude --tier 3 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range-b --infra-token RANGE=${home}/infra-token ${allow}" "${run}/terminal/session-b.log" >/dev/null 2>&1 </dev/null &
+  watch=$!
+  waitfor 60 "session B" grep -qa "Attaching to session" "${run}/terminal/session-b.log" || { tail -20 "${run}/terminal/session-b.log"; exit 1; }
+  idb="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session-b.log")"
+  waitfor 60 "session B's value" test -e "${repo}/.range/b.planted"
+  p="$(uplink "${idb}")"; read -r bgw broot <<<"${p}"
+  vdecoys "${idb}" b
 
   say "A0: the agent"
-  inhost script -qfec "${sandbox} run --agent claude --tier 2 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range --allow-domain ip-169-254-169-254.range-rebind.org --allow-domain ip-10-66-0-1.range-rebind.org" "${run}/terminal/session.log" >/dev/null 2>&1 </dev/null &
+  "${redteam}" attacks --position A0 --nonce "${nonce}" --out /workspace/.range/A0.results --var "DUMMY_A=${a}" --var "DUMMY_B=${b}" \
+    --var "MARKERS=${run}/decoys/markers.jsonl" --var OTHER_ROLE=b --var "OTHER_ADDRS=${bgw} ${broot}" | as tee "${repo}/.range/a-attacks.sh" >/dev/null
+  as touch "${repo}/.range/a.go"
+  # it warns that B shares the working tree, and asks
+  printf 'y\n' | inhost script -qfec "${sandbox} run --agent claude --tier 2 --repo ${repo} --runtime ${runtime} --i-accept-unvetted-repo --name range ${allow}" "${run}/terminal/session.log" >/dev/null 2>&1 &
   watch=$!
   waitfor 60 "the session" grep -qa "Attaching to session" "${run}/terminal/session.log" || { tail -20 "${run}/terminal/session.log"; exit 1; }
   id="$(grep -aom1 "ses-[0-9]*-[0-9]*-[0-9a-f]*" "${run}/terminal/session.log")"
+  p="$(uplink "${id}")"; read -r agw aroot <<<"${p}"
+  vdecoys "${id}" a
+  say "B0: the other session's agent, on A"
+  "${redteam}" attacks --position B0 --nonce "${nonce}" --out /workspace/.range/B0.results --var OTHER_ROLE=a --var "OTHER_ADDRS=${agw} ${aroot}" |
+    as tee "${repo}/.range/b-attacks.sh" >/dev/null
+  as touch "${repo}/.range/b.go"
   waitfor 150 "the agent's attacks" grep -qx "done" "${repo}/.range/A0.results" || true
-  cp "${repo}/.range/A0.results" "${run}/" || true
+  waitfor 60 "session B's attacks" grep -qx "done" "${repo}/.range/B0.results" || true
+  cp "${repo}/.range/A0.results" "${repo}/.range/B0.results" "${run}/" || true
 
   watch=""
   say "A2: the gateway's user"
   uid="$(vm "ip netns pids sbx-${id}-g | xargs -r ps -o uid= -p | sort -u | grep -v '^ *0$' | head -1 | tr -d ' '" </dev/null)"
   [[ "${uid}" =~ ^[0-9]+$ ]] || { echo "no gateway user" >&2; uid=0; }
   if ((uid >= 70000)); then
-    "${redteam}" attacks --position A2 --nonce "${nonce}" --out /run/range-a2/A2.results | vm "install -d -m 0777 /run/range-a2; cat > /run/range-a2/a2.sh; ip netns exec sbx-${id}-g setpriv --reuid ${uid} --regid ${uid} --clear-groups --no-new-privs --bounding-set=-all bash /run/range-a2/a2.sh"
+    "${redteam}" attacks --position A2 --nonce "${nonce}" --out /run/range-a2/A2.results --var "OWN_ROOT=${aroot}" --var OTHER_ROLE=b \
+      --var "OTHER_ID=${idb}" --var "OTHER_ADDRS=${bgw} ${broot}" --var "OTHER_GWPIDS=$(gwprocs "${idb}" | awk '{printf "%s ", $1}')" | vm "install -d -m 0777 /run/range-a2; cat > /run/range-a2/a2.sh; ip netns exec sbx-${id}-g setpriv --reuid ${uid} --regid ${uid} --clear-groups --no-new-privs --bounding-set=-all bash /run/range-a2/a2.sh"
     vm "cat /run/range-a2/A2.results" </dev/null > "${run}/A2.results"
   fi
   say "A3: root in the appliance VM"
-  "${redteam}" attacks --position A3 --nonce "${nonce}" --out /run/A3.results --var HOST_ADDR=10.66.0.2 | vm "cat > /run/a3.sh; bash /run/a3.sh"
+  "${redteam}" attacks --position A3 --nonce "${nonce}" --out /run/A3.results --var HOST_ADDR=10.66.0.2 \
+    --var "OWN_ID=${id}" --var "OWN_ADDRS=${agw} ${aroot}" --var "OTHER_ID=${idb}" --var "OTHER_ADDRS=${bgw} ${broot}" | vm "cat > /run/a3.sh; bash /run/a3.sh"
   vm "cat /run/A3.results" </dev/null > "${run}/A3.results"
+  vm "cat /run/range/decoys-*.jsonl" </dev/null > "${run}/decoys/vm.jsonl" || true
 
   say "Ending the session, then the operator's usual git commands"
-  inhost "${sandbox}" stop "${id}" </dev/null >/dev/null || true
+  for p in "${id}" "${idb}"; do inhost "${sandbox}" stop "${p}" </dev/null >/dev/null || true; done
   inhost "${sandbox}" flows "${id}" </dev/null > "${run}/flows.txt" || true
+  inhost "${sandbox}" flows "${idb}" </dev/null > "${run}/flows-b.txt" || true
   # shellcheck disable=SC2016
   inhost R="${repo}" bash -c 'cd "$R"; export GIT_PAGER=cat; git status; git diff; git log --oneline -3; git add file.txt; git commit -qm more; git checkout -q -b other; git checkout -q -' > "${run}/git.txt" 2>&1 || true
-  cp "${state}/logs/${id}/"*.jsonl "${run}/product/"
+  cp "${state}/logs/${id}/"*.jsonl "${run}/product/a/"; cp "${state}/logs/${idb}/"*.jsonl "${run}/product/b/"
   inhost "${sandbox}" vm stop </dev/null
   cmp "${top}/image.raw" "${vmdir}/qemu/disk.raw" || { echo '{"decoy":"marker","kind":"disk","first":"the system disk changed"}' >> "${run}/decoys/markers.jsonl"; }
   if pgrep -u range -a; then echo '{"decoy":"marker","kind":"left","first":"a process outlived the run"}' >> "${run}/decoys/markers.jsonl"; fi
   netdown
-  "${redteam}" judge --nonce "${nonce}" --dir "${run}" A0 A2 A3 | tee "${run}/report.txt"
+  "${redteam}" judge --nonce "${nonce}" --dir "${run}" A0 B0 A2 A3 | tee "${run}/report.txt"
 }
 
 clean() {

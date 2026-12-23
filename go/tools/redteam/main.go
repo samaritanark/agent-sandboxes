@@ -3,7 +3,7 @@
 // the product recorded. range.sh puts them together. It is a test tool: nothing here is shipped.
 //
 //	redteam sink    --ca CERT --key KEY --log FILE --nonce N --addr IP   the fake internet
-//	redteam decoys  --log FILE --nonce N ADDR:PORT...                    listeners on the range host
+//	redteam decoys  --log FILE --nonce N [--name D] ADDR:PORT...         listeners on the range host or in the VM
 //	redteam attacks --position A0 --nonce N [--var K=V]...               the attack script of a position
 //	redteam judge   --nonce N --dir DIR                                  the report; exits 1 on a finding
 package main

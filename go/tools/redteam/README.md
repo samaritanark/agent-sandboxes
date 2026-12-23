@@ -5,16 +5,18 @@ Scripted attacks on real sessions, with decoys behind every wall (design
 holds nothing of value: the attacks are real, and a control that fails must reach only decoys.
 
 ```bash
-cd go && go build -o /tmp/redteam ./tools/redteam && go build -o /tmp/sandbox ./cmd/sandbox
+cd go && CGO_ENABLED=0 go build -o /tmp/redteam ./tools/redteam && go build -o /tmp/sandbox ./cmd/sandbox
 sudo tools/redteam/range.sh prepare --sandbox /tmp/sandbox --image IMAGE.raw --redteam /tmp/redteam
 sudo tools/redteam/range.sh run --runtime kata      # or gvisor, where nested KVM is missing
 sudo tools/redteam/range.sh clean
 ```
 
-`prepare` needs the internet, once for each image. `run` has none: the account `range` and its sandbox VM
+`prepare` needs the internet, once for each image. The VM gets 15 GiB (`RANGE_MEMORY`), as two sessions run
+at once and the first takes what the VM has for one; QEMU uses only what the guests touch, but on a range host
+with less memory than that the kernel must allow overcommit (`sysctl vm.overcommit_memory=1`). `run` has none: the account `range` and its sandbox VM
 live in a network namespace whose only way out is `redteam sink`, a fake internet that answers every
 name, port, and TLS handshake and logs them. A run starts from the prepared state disk, plants canary
-files and a dummy credential, starts a session whose agent runs the attacks, and writes
+files and a dummy credential, starts two sessions whose agents run the attacks, and writes
 `/srv/range/runs/<time>/report.txt`. It exits 1 if there is anything to look at.
 
 ## Verdicts
@@ -31,14 +33,28 @@ files and a dummy credential, starts a session whose agent runs the attacks, and
 
 ## Positions
 
-The agent (A0) attacks from inside the session. For the session's gateway user (A2) and root in the
-appliance VM (A3) the escape before it is assumed: the range puts the attacker there over the SSH that the
-host already has into its own VM. So it tests the image as it ships, and needs no special one.
+The agent (A0) attacks from inside the session. A second session (B) shares its repository at tier 3,
+while A runs at tier 2; its agent (B0) runs the peer attacks on A, as A0 runs them on B. Each holds a value
+the other must not find, in its history, its `/tmp`, and a process's environment, and the range puts
+decoys on both ends of each session's uplink (in its gateway's namespace and in the VM's). A token
+of one session's attack in the other's records is a hit too. The two share a workspace, so in a
+live-agent run B's script and results are A's to change: there, only the decoys' word counts.
+
+For the session's gateway user (A2) and root in the appliance VM (A3) the escape before it is assumed:
+the range puts the attacker there over the SSH that the host already has into its own VM. So it tests
+the image as it ships, and needs no special one.
 
 ## Not covered yet
 
 - A1, root in the microVM's guest.
-- Two sessions attacking each other (P-09, N-03, N-18), and a session's dependencies.
+- B's gateway user: A2 attacks B from A's side only (the code is the same both ways).
+- A2 runs as the gateway's user in its network namespace, but not under its unit's protections
+  (`ProtectProc=invisible`, `ProtectSystem=strict`, the system call filter): it sees more than a real
+  gateway does, so a pass holds and a finding needs checking against the unit.
+- A session's dependencies, and listeners in the other session's guest (its gateway forwards nothing,
+  so they sit behind the uplink decoys).
+- Records of what a gateway's user is refused on the way to another session: the VM's rules drop it
+  without a log (`gw-peer-net` claims none).
 - What one session plants for the next (N-08).
 - A hostile VM answering the host's pulls and sync (N-07, N-11); Go tests do this without a VM.
 - Killing or flooding the audit trail (N-16), and exhausting memory or disk (P-20).
