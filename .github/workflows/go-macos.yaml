@@ -1,0 +1,68 @@
+---
+# yaml-language-server:$schema=https://json.schemastore.org/github-workflow.json
+#
+# The host binary's unit tests on macOS: the same steps as go.yaml's "Host binary" job.
+#
+# It is a workflow of its own because GitHub often has no macOS runner to give: it then cancels the
+# job after about 15 minutes with no step run, and that marks the whole run as failed. Here that
+# says nothing about the Linux and Windows results. This job must never be a required status check.
+# When it is cancelled, re-run it, or run its steps on a Mac.
+
+on:  # yamllint disable-line rule:truthy
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "go/**"
+      - "lib/**"
+      - "bin/sandbox"
+      - "setup/versions.sh"
+      - "config/**"
+      - ".github/workflows/go-macos.yaml"
+  push:
+    # v3 is TEMPORARY, as in go.yaml: remove it before the v3 -> master pull request.
+    branches: [master, v3]
+    paths:
+      - "go/**"
+      - "lib/**"
+      - "bin/sandbox"
+      - "setup/versions.sh"
+      - "config/**"
+      - ".github/workflows/go-macos.yaml"
+
+jobs:
+  host:
+    name: Host binary (macos-latest)
+    runs-on: macos-latest
+    # GitHub can count the wait for a runner against this limit. The job itself takes about 3
+    # minutes, so 45 still stops a hung test.
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+
+      - name: go vet
+        working-directory: go
+        run: go vet ./internal/host/... ./cmd/sandbox/...
+
+      - name: go test
+        working-directory: go
+        env:
+          # the host packages' live oracles (OpenSSL 3, lib/certs.sh) run on Linux and skip
+          # themselves elsewhere
+          SBX_ORACLE: "1"
+        run: go test -count=1 ./internal/host/... ./internal/tty/... ./cmd/sandbox/...
+
+      - name: Build every release target
+        working-directory: go
+        shell: bash
+        run: |
+          set -eu
+          for t in darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
+            GOOS="${t%/*}" GOARCH="${t#*/}" go build -o /dev/null ./cmd/sandbox
+          done

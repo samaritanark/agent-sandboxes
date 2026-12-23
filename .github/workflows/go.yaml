@@ -81,21 +81,16 @@ jobs:
         run: go test -count=1 -timeout 40m ./...
 
   host:
-    # The v3 host binary (design 5.1.2): its unit tests run on all three host OSes against a mock
-    # driver (no virtualization), and it must build for every release target.
+    # The v3 host binary (design 5.1.2): its unit tests run on every host OS against a mock
+    # driver (no virtualization), and it must build for every release target. macOS has its own
+    # workflow, go-macos.yaml: GitHub often has no Mac to give, which would fail this whole run.
     name: Host binary (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    # GitHub counts the wait for a hosted runner against this limit, and macOS runners can take
-    # longer than 15 minutes to arrive (2026-12-09: three macOS jobs cancelled with no runner ever
-    # assigned). The job itself takes about 3 minutes, so 45 still stops a hung test.
-    # GitHub also gives up by itself after about 15 minutes without a runner, which cancels the job
-    # with no step run (often, in December 2026). So the macOS job must never be a required status
-    # check: when it is cancelled, re-run it, or run its steps on a Mac.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
