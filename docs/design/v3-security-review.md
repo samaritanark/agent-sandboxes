@@ -125,7 +125,7 @@ reply from the VM as hostile.
 
 | What | How | Where it runs |
 |---|---|---|
-| Unit and adversarial tests | `go test ./...` | CI on Linux for every change; the host packages also on Windows, and on macOS when GitHub has a runner |
+| Unit and adversarial tests | `go test ./...` | CI on Linux for every change; the host packages also on Windows. On macOS by hand |
 | The same decisions as v2 | the Go code against v2's bash, on recorded and live cases | CI on Linux |
 | The tests themselves | more than 1,800 planted bugs that a test must catch (`go/tools/mutants.py`) | by hand; CI checks only that each still applies |
 | Envoy with the broker and the rules | the end-to-end tests in `gateway/envoyconf` | **by hand only**: they need root, Envoy, and the internet, and are skipped in CI. In the last run all passed but `TestWebSocketThroughInterception`, which could not reach its public echo server |

@@ -83,7 +83,8 @@ jobs:
   host:
     # The v3 host binary (design 5.1.2): its unit tests run on every host OS against a mock
     # driver (no virtualization), and it must build for every release target. macOS has its own
-    # workflow, go-macos.yaml: GitHub often has no Mac to give, which would fail this whole run.
+    # workflow, go-macos.yaml, started by hand: GitHub often has no Mac to give, which would mark the
+    # commit as failed.
     name: Host binary (${{ matrix.os }})
     strategy:
       fail-fast: false
