@@ -304,6 +304,7 @@ func (a *app) proxy(args []string) int {
 		defer live.finish()
 		env, rekey := a.historyKeys(prep.synced, prep.historyRepo)
 		extra = append(extra, env...)
+		extra = append(extra, a.gitIdentityEnv(prep.synced)...)
 		a.syncHistory(ep, false, rekey...)
 		stopHistory = a.historyWhileAttached(ep)
 	}
@@ -314,6 +315,7 @@ func (a *app) proxy(args []string) int {
 			defer live.finish()
 			env, rekey := a.historyKeys(repos, historyRepo) // a session torn down is launched again with it
 			extra = append(extra, env...)
+			extra = append(extra, a.gitIdentityEnv(repos)...)
 			a.syncHistory(ep, false, rekey...)
 			stopHistory = a.historyWhileAttached(ep)
 		}

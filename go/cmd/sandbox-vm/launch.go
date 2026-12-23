@@ -202,6 +202,19 @@ func writeKubeconfig(store string) func(string, []byte) error {
 	}
 }
 
+// writeGitConfig puts the session's git identity files where the spec mounts them from: cli.GitDir
+// in the session's directory.
+func writeGitConfig(store string) func(string, map[string][]byte) error {
+	return func(id string, files map[string][]byte) error {
+		for name, b := range files {
+			if _, err := writeSessionFile(store, id, cli.GitDir, name, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
 // writeSessionFile writes name in the session's directory sub (made if missing, and not a link),
 // replacing it whole; it returns the directory.
 func writeSessionFile(store, id, sub, name string, content []byte) (string, error) {

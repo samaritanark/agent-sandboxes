@@ -146,6 +146,13 @@ Conversation history is kept in the VM:
   Your machine keeps a copy in `~/.sandbox/agent-history`, so the history survives a
   rebuilt VM and follows you to other machines that sync `~/.sandbox`.
 
+## Git name and email
+
+Commits an agent makes in a session carry your git name and email, as your own git would use them in
+each repository (conditional includes are followed). `sandbox run` prints them. Nothing else of your
+git configuration goes in: no signing key, credential helper, or alias, so the agent's commits are not
+signed. A repository's own `user.name` and `user.email` take precedence, as usual.
+
 ## Checking
 
 `sandbox run` names each credential it brokers, for example:

@@ -1154,14 +1154,14 @@ func TestSessionFilesRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{AgentConfigDir, SessionHistoryDir, MCPDir} {
+	for _, d := range []string{AgentConfigDir, SessionHistoryDir, MCPDir, GitDir} {
 		os.MkdirAll(filepath.Join(r.d.SessionRoot, id, d), 0o700)
 		os.WriteFile(filepath.Join(r.d.SessionRoot, id, d, "f"), []byte("x"), 0o600)
 	}
 	if err := r.d.Stop(context.Background(), id, "test"); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{AgentConfigDir, SessionHistoryDir, MCPDir} {
+	for _, d := range []string{AgentConfigDir, SessionHistoryDir, MCPDir, GitDir} {
 		if _, err := os.Stat(filepath.Join(r.d.SessionRoot, id, d)); err == nil {
 			t.Errorf("%s left", d)
 		}

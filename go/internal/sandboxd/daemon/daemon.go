@@ -499,6 +499,9 @@ const MCPDir = "mcp"
 // KubeDir is where in a session's directory the CLI writes a tier 3 session's kubeconfig (cli.KubeDir).
 const KubeDir = "kube"
 
+// GitDir is where in a session's directory the CLI writes the session's git identity (cli.GitDir).
+const GitDir = "git"
+
 // AgentConfigDir and SessionHistoryDir are where in a session's directory the CLI puts the agent's
 // re-staged configuration and a tier 1 session's history; both go with the session.
 const (
@@ -1003,6 +1006,7 @@ func (d *Daemon) finish(ctx context.Context, id string, w *ending) error {
 				os.RemoveAll(filepath.Join(d.SessionRoot, id, "gateway"))
 				os.RemoveAll(filepath.Join(d.SessionRoot, id, MCPDir))  // the run's generated MCP configuration
 				os.RemoveAll(filepath.Join(d.SessionRoot, id, KubeDir)) // and kubeconfig
+				os.RemoveAll(filepath.Join(d.SessionRoot, id, GitDir))  // and git identity
 				// the re-staged agent configuration (a writable copy) and tier 1 history go with the
 				// session (design 5.7 items 3 and 4); history above tier 1 lives elsewhere and stays
 				os.RemoveAll(filepath.Join(d.SessionRoot, id, AgentConfigDir))

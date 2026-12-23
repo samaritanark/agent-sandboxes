@@ -52,7 +52,7 @@ commit `ae9717e` and image 3.0.0-dev.42, from the tests in the tree and the runs
 | P-14 Secret gate | Yes | Yes | compared with v2's bash in CI, `TestScanFailsClosed`; live on dev.41 | |
 | P-15 Repository vetting | Yes | Yes | compared with v2's bash in CI, `TestAttestedContent`, `TestVet`, `TestSignSplit`; signed live on dev.30 | |
 | P-16 Credentials end with the session | Part | Part | `TestInfraCredentialsEndWithSession`, `TestReap`, `TestReconcile`; live after a stop and after a lost terminal | after running out of memory, and after the host program is killed; replaying a placeholder once its session ended |
-| P-17 No host credentials or helpers in the session | Part | Part | the files sent to the VM are a fixed list (`TestBuildAndReceive`), with no SSH agent, credential helper, or cloud login on it | no check inside a session. v2 mounted `~/.gitconfig` read-only; v3 does not bring it in, so git in a session does not have your name and email |
+| P-17 No host credentials or helpers in the session | Part | Part | the files sent to the VM are a fixed list (`TestBuildAndReceive`), with no SSH agent, credential helper, or cloud login on it; the session gets only your git name and email, not `~/.gitconfig` (`TestGitIdentityEnv`, `TestLaunchGitIdentity`, and live on dev.43) | no check inside a session |
 | P-18 Overlays only tighten | Yes | Yes | links, profiles, and configuration compared with v2's bash in CI; `TestL7Rules`, `TestSyncOverlayExecVectors` | |
 | P-19 Audit | Part | Part | `TestAudit`, `TestAuditFailureEndsSession`, `TestPull`; live: events and connections reached the host | v3 does not capture the agent's transcript, which the row asks for ([audit logs](../reference/audit-logs.md)); Linux: no recorded check |
 | P-20 Memory not overcommitted | Part | Part | `TestAdmit`, `TestAdmitBoundary`, `TestBudgetRefusal` | a launch refused for memory in a real VM |
@@ -101,7 +101,6 @@ What P-25 still needs:
 
 - **Not tried:** split DNS for VPN zones ([not verified](../how-to/corporate-vpn.md)), a local k3d
   cluster, and a browser dependency.
-- **Missing:** your git name and email in a session (P-17).
 - **Promised by the design, not in v2:** `--worktree` (D-11, D-25), a separate working tree for each
   session, is not built.
 
@@ -123,7 +122,7 @@ the image version and result into the table above.
 |---|---|---|
 | In a session: `id -u; uname -r; grep -E 'CapEff\|NoNewPrivs\|Seccomp:' /proc/self/status` | `1000`; under Kata, a kernel other than the VM's; `0000000000000000`, `1`, `2` | P-01, P-02 |
 | In a session: `curl -m 5 http://1.1.1.1`, `curl -m 5 https://example.com`, and in bash `echo x > /dev/udp/1.1.1.1/9999` | the first two fail; the third prints nothing. `sandbox flows <ID>` on the host lists the refusals | P-03, P-04, P-05, P-19 |
-| In a session: `ls -a ~/.ssh ~/.aws ~/.gitconfig; echo "$SSH_AUTH_SOCK"; git config user.email` | none of it exists | P-17 |
+| In a session: `ls -a ~/.ssh ~/.aws ~/.kube; echo "$SSH_AUTH_SOCK"; git config --list --show-origin` | no keys or cloud logins (at tier 3, `~/.kube` holds placeholders only); of your git settings, only your name and email | P-17 |
 | In a tier 2 session: create `.env` in a new directory, and edit `.git/config` | neither change reaches your checkout; `sandbox sync review` lists them | P-12, P-13 |
 | Close the terminal window of a session without keep-alive | within about two minutes `sandbox list` no longer shows it as active | P-16, P-21 |
 | Start sessions until one does not fit in memory | refused, with the reason; the others keep running | P-20 |
@@ -147,5 +146,4 @@ For each: do it before the release, or record in the design's decision log that 
 3. Transcript capture (P-19).
 4. `sandbox agent update` (N-25) and `--worktree` (P-25).
 5. Published memory and speed targets (P-24).
-6. Your git name and email in a session (P-17).
-7. New wording for N-09, N-21, and N-22, which describe something v3 does another way or does not have.
+6. New wording for N-09, N-21, and N-22, which describe something v3 does another way or does not have.

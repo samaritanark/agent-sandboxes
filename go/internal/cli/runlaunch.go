@@ -93,6 +93,8 @@ type LaunchEnv struct {
 	// WriteMCPConfig writes the agent's MCP configuration for session id where sandboxd mounts it
 	// from (its session directory) and returns that directory; nil refuses MCP dependencies.
 	WriteMCPConfig func(id string, content []byte) (string, error)
+	// WriteGitConfig writes the session's git identity files into its directory, at GitDir.
+	WriteGitConfig func(id string, files map[string][]byte) error
 	// WriteKubeconfig writes the agent's kubeconfig into the session's directory, at KubeDir/config.
 	WriteKubeconfig func(id string, cfg []byte) error
 	// RefreshCredential has the broker renew an agent's OAuth login (sandboxd's broker-refresh) and
@@ -250,6 +252,10 @@ func (c *cmdCtx) startSession(s LaunchSpec, rec SessionRecord) (mcp string, star
 		spec.Env = append(spec.Env, sessionspec.EnvVar{Name: "KUBECONFIG", Value: KubeconfigPath})
 	}
 	agentFiles := c.setUpAgent(spec, s, rec)
+	gitFiles, gitLine := c.gitIdentityFiles(spec, s)
+	if gitLine != "" {
+		c.out("%s", gitLine)
+	}
 	mcp = c.mcpConfig(s, rec)
 	if mcp != "" {
 		spec.Mounts = append(spec.Mounts, sessionspec.Mount{Kind: sessionspec.MCPConfig,
@@ -278,6 +284,14 @@ func (c *cmdCtx) startSession(s LaunchSpec, rec SessionRecord) (mcp string, star
 		}
 		if err := l.WriteAgentFiles(rec.ID, *agentFiles); err != nil {
 			c.die("could not stage the agent's configuration and history: %v", err)
+		}
+	}
+	if gitFiles != nil {
+		if l.WriteGitConfig == nil {
+			c.die("'run' needs the sandbox VM's session store for the git identity.")
+		}
+		if err := l.WriteGitConfig(rec.ID, gitFiles); err != nil {
+			c.die("could not write the session's git identity: %v", err)
 		}
 	}
 	if kubeconfig != nil {

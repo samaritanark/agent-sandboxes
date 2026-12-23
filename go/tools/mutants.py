@@ -2369,3 +2369,11 @@ m(UPG, '	a.setInstalledImage(info.ImageVersion)\n	a.recordUpgrade("upgrade"', '	
 m("internal/host/imagefetch/imagefetch.go", 'if ref.Digest == "" && versionTagRE', 'if false && versionTagRE', "TestTagNamesVersion")
 m("internal/host/app/install.go", '	{"agents\' conversation history", []string{HistoryDir}},\n', '', "TestUninstallState")
 m("cmd/sandbox/main.go", ', Getenv: os.Getenv,\n', ',\n', "TestHostEnvironment", pkg="../cmd/sandbox")
+
+# ---- the git identity in sessions (2026-12-22)
+m("internal/host/app/gitidentity.go", '\t\tcmd.Dir = dir\n\t\tif dir == "" {', '\t\tcmd.Dir = dir\n\t\tif true {', "TestGitIdentityEnv", pkg="host/app")
+m("internal/host/app/gitidentity.go", ' || strings.ContainsAny(v, "<>") || strings.ContainsFunc(v, unicode.IsControl) {', ' {', "TestGitIdentityEnv", pkg="host/app")
+m("internal/cli/rungit.go", 'strings.NewReplacer(`\\`, `\\\\`, `"`, `\\"`).Replace(s)', 's', "TestLaunchGitIdentity")
+m("internal/cli/rungit.go", 'config += fmt.Sprintf("[includeIf %s]', '_ = fmt.Sprintf("[includeIf %s]', "TestLaunchGitIdentity")
+m("internal/cli/rungit.go", 'Name: "GIT_CONFIG_SYSTEM"', 'Name: "GIT_CONFIG_GLOBAL"', "TestLaunchGitIdentity")
+m("internal/sandboxd/daemon/daemon.go", '\t\t\t\tos.RemoveAll(filepath.Join(d.SessionRoot, id, GitDir))  // and git identity\n', '', "TestSessionFilesRemoved", pkg="sandboxd/daemon")
