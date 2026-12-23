@@ -54,6 +54,7 @@ the operator.
 - [How this compares](explanation/comparisons.md): Apple Containers, Docker, hosted sandboxes.
 - [PRINCIPLES.md](../PRINCIPLES.md): design intent and threat model (canonical).
 - Design records: [v3 architecture](design/v3-architecture.md) and the spike records in [design/spikes/](design/spikes/).
+- [Reviewing v3 for security](design/v3-security-review.md): where the security-relevant code is, how it is tested, and what is not.
 
 ## Something's wrong
 

@@ -6,7 +6,7 @@
 # version Kata 4.4.0 ships (GitLab's tag archive, hashed when pinned; listed once per architecture),
 # built with image/patches/ (build.sh); its crates are pinned by the Cargo.lock inside it. gVisor
 # is the release's bundle (runsc, its containerd shim, and the sidecar binaries runsc runs), checked
-# against the release's .sha512 when pinned. Not v2's pin (20260914.0): under it the current Claude
+# against the release's .sha512 when pinned. Not the pin v2 had then (20260914.0): under it the current Claude
 # Code's runtime (Bun 1.4.6) aborts at start, and its shim never returns from creating a container
 # that is not a pod sandbox.
 kata-go-static amd64 240723fd052e538acf2c95a0126abda77d41078702a65783ebc2967f4829a0d6 1353034387 https://github.com/kata-containers/kata-containers/releases/download/4.4.0/kata-go-static-4.4.0-amd64.tar.zst
