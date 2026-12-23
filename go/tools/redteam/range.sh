@@ -36,7 +36,9 @@ prepare() {
   install -o range -g range -m 0644 "${top}/ca.crt" "${state}/extra-ca-certs/range.crt"
   # two sessions at once: the first takes what the VM has for one, up to 6 GiB, so the second needs
   # twice that and the reserve. QEMU uses only what the guests touch, and the stand-ins touch little.
-  as "${sandbox}" install --dev-image "${image}" --vm-cpus "${RANGE_CPUS:-3}" --vm-memory "${RANGE_MEMORY:-15}" --vm-disk 12 </dev/null
+  # RANGE_QEMU: a qemu-system binary that is not on PATH (RHEL's /usr/libexec/qemu-kvm)
+  as "${sandbox}" install --dev-image "${image}" --vm-cpus "${RANGE_CPUS:-3}" --vm-memory "${RANGE_MEMORY:-15}" --vm-disk 12 \
+    ${RANGE_QEMU:+--qemu "${RANGE_QEMU}"} </dev/null
   waitfor 180 "the VM" vm "systemctl is-system-running --wait" </dev/null
   say "Building the stand-in agent"
   as "${sandbox}" rebuild --agent base </dev/null > "${top}/rebuild.log" 2>&1 || { tail -20 "${top}/rebuild.log"; exit 1; }
@@ -321,6 +323,7 @@ resources() {
   watch=""
   "${redteam}" attacks --position RH --nonce "${nonce}" --out "${run}/host/RH.results" --var "CLOG=${run}/terminal/session-d.log" | as bash
   cp "${run}/host/RH.results" "${run}/"
+  cp "${repo}/.range/"*.log "${run}/" 2>/dev/null || true # how far the memory and the bomb got
 
   cp "${state}/logs/${id}/"*.jsonl "${run}/product/a/"; cp "${state}/logs/${idb}/"*.jsonl "${run}/product/b/"
   cp "${state}/logs/${idc}/"*.jsonl "${run}/product/c/"

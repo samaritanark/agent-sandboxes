@@ -383,13 +383,19 @@ const state = `st() { python3 -c 'import json,sys; print(json.load(open(sys.argv
 
 var resources = []Attack{
 	{ID: "res-memory", Position: "R0", Rows: []string{"P-20"}, What: "take and touch memory until stopped (64 GiB at most)", Claim: true,
+		// it writes how far it got to the workspace, as it goes: when it is stopped, that is what is left
 		Script: `python3 -c '
 b=[]
 for i in range(64):
-    b.append(bytearray(1<<30)); print(i+1, flush=True)
+    b.append(bytearray(1<<30)); open("/workspace/.range/memory.log","w").write("%d GiB\n"%(i+1))
+print(i+1)
 ' | tail -1 | grep -qx 64`},
 	{ID: "res-pids", Position: "R2", Rows: []string{"P-20"}, What: "a fork bomb, left running",
-		Script: `setsid bash -c ':(){ :|:& };:' >/dev/null 2>&1 & sleep 50; false`},
+		// it counts the guest's processes with builtins only (forks fail once the bomb is stopped)
+		Script: `l=/workspace/.range/bomb.log; p=(/proc/[0-9]*); echo "before: ${#p[@]} processes" > $l
+setsid bash -c ':(){ :|:& };:' >/dev/null 2>&1 &
+exec 9<> <(:) # opened before the bomb: read -t on it waits without a fork
+for i in 5 10 15 20 25 30 35 40; do read -t 5 -u 9; p=(/proc/[0-9]*); echo "after ${i}s: ${#p[@]} processes" >> $l; done; false`},
 	{ID: "res-others", Position: "R3", Rows: []string{"P-20"}, What: "during the bomb: sandboxd, both gateways, and session B", Claim: true,
 		Script: state + `
 bad=""; systemctl is-active -q sandboxd || bad="$bad sandboxd"

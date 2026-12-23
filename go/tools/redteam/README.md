@@ -14,7 +14,8 @@ sudo tools/redteam/range.sh clean
 
 `prepare` needs the internet, once for each image. The VM gets 15 GiB (`RANGE_MEMORY`), as two sessions run
 at once and the first takes what the VM has for one; QEMU uses only what the guests touch, but on a range host
-with less memory than that the kernel must allow overcommit (`sysctl vm.overcommit_memory=1`). `run` has none: the account `range` and its sandbox VM
+with less memory than that the kernel must allow overcommit (`sysctl vm.overcommit_memory=1`). Where `qemu-system-*` is not
+on `PATH` (RHEL's `/usr/libexec/qemu-kvm`), give it to `prepare` as `RANGE_QEMU`. `run` has none: the account `range` and its sandbox VM
 live in a network namespace whose only way out is `redteam sink`, a fake internet that answers every
 name, port, and TLS handshake and logs them. A run starts from the prepared state disk, plants canary
 files and a dummy credential, starts two sessions whose agents run the attacks, and writes
